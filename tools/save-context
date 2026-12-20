@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Saves the agent context as the last commit before a push.
+#   1. Update docs/agent-context.md (the curated note) so it matches the work.
+#   2. Run tools/save-context: it stamps the note with today's date and the commit it describes,
+#      and commits it ("Save agent context"). Then push.
+# Run it again and it refreshes that commit instead of stacking a new one, unless it was already pushed.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+NOTE=docs/agent-context.md
+[[ -f $NOTE ]] || { echo "missing $NOTE" >&2; exit 1; }
+if [[ -n "$(git status --porcelain -- . ":(exclude)$NOTE")" ]]; then
+  echo "Other changes are not committed yet: commit or stash them first, so the context commit is the last one." >&2; exit 1
+fi
+SUBJECT="Save agent context"
+BASE=HEAD; AMEND=()
+if [[ "$(git log -1 --format=%s)" == "$SUBJECT" && -z "$(git branch -r --contains HEAD 2>/dev/null)" ]]; then
+  BASE=HEAD~1; AMEND=(--amend)                      # our own unpushed commit: refresh it
+fi
+sed -i -E "s/^<!-- context-stamp:.*-->\$/<!-- context-stamp: $(date -u +%F) after $(git rev-parse --short "$BASE") -->/" "$NOTE"
+git add "$NOTE"
+if [[ ${#AMEND[@]} -eq 0 ]] && git diff --cached --quiet; then echo "Agent context is already up to date."; exit 0; fi
+git commit -q "${AMEND[@]}" -m "$SUBJECT" -m "Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
+echo "Committed: $(git log -1 --oneline)"
