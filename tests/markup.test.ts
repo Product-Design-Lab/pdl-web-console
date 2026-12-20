@@ -2,7 +2,7 @@
  * regression in the structure (not the look) fails the build. The behaviour itself was checked in a browser. */
 import test from "node:test";
 import assert from "node:assert";
-import { readFileSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 
 const page = readFileSync(new URL("../src/routes/+page.svelte", import.meta.url), "utf8");
 const terminal = readFileSync(new URL("../src/lib/components/Terminal.svelte", import.meta.url), "utf8");
@@ -37,7 +37,7 @@ test("terminal: screen reader support on, hidden console unreachable, a way out 
   assert.match(page, /inactive=\{showConnect\}/);
 });
 test("terminal padding sits on the terminal element so the last row is never cut off", () => {
-  assert.match(css, /#term \.xterm \{ padding: 8px 0 0 12px; \}/);
+  assert.match(css, /#term \.xterm \{ padding: 8px 0 0 12px;/);
   assert.doesNotMatch(css, /#term \{[^}]*padding/);
 });
 test("title bar: 8 px between controls; on a narrow screen words become icons, the row wraps", () => {
@@ -73,4 +73,15 @@ test("the Save menu shows the size of each file, worked out when it opens", () =
   assert.match(page, /const saveSizes = \$derived\.by/);
   assert.match(page, /<span class="size">\{saveSizes\[c\.kind\]/);
   assert.match(css, /\.menu \.pop \.btn \.size \{ margin-left: auto;/);
+});
+test("fonts: Geist for the interface and JetBrains Mono for the terminal, both built in, no ligatures, with their licences", () => {
+  assert.match(css, /--font: "Geist", -apple-system/);
+  assert.match(css, /--font-console: "JetBrains Mono", "Sarasa Mono SC", "SF Mono", Menlo, Consolas, monospace;/);
+  assert.match(css, /font-family: "Geist";[^}]*src: url\("\.\/fonts\/geist-latin-wght\.woff2"\)/);
+  assert.match(css, /font-family: "JetBrains Mono";[^}]*src: url\("\.\/fonts\/jetbrains-mono-latin-wght\.woff2"\)/);
+  assert.match(css, /#term \.xterm \{[^}]*font-variant-ligatures: none;/);
+  for (const f of ["geist-latin-wght.woff2", "jetbrains-mono-latin-wght.woff2", "OFL-Geist.txt", "OFL-JetBrains-Mono.txt"]) assert.ok(existsSync(new URL("../src/fonts/" + f, import.meta.url)), f);
+  const term = readFileSync(new URL("../src/lib/components/Terminal.svelte", import.meta.url), "utf8");
+  assert.match(term, /fontSize: 14, lineHeight: 1\.35, letterSpacing: 0/);
+  assert.match(term, /document\.fonts\.load\(.*\)\.then\(.*fit\(\)/);   // measured again once the font has loaded
 });

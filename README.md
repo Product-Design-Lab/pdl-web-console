@@ -137,8 +137,11 @@ flowchart LR
 
 Green is done, grey is not started. The README table and this graph are updated together.
 
+## Fonts
+Geist (interface) and JetBrains Mono (terminal, ligatures off so the device's characters show as sent), both under the SIL Open Font License (`src/fonts/OFL-*.txt`). Only the Latin letters are included, and they are built into `index.html` (no font server, the page stays one file; `npm run verify` checks this). Anything else (for example Chinese) comes from fonts on the computer; with Sarasa Mono SC installed, Chinese lines up with the terminal's cells. The terminal measures its cells again once the font has loaded.
+
 ## Licence
 
 Copyright © Product Design Lab. Licensed under the [GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`). You may use, study, change and share this console. If you distribute a modified version, or let people use one over a network, you must offer them the source of your changes under the same licence. For use that the AGPL does not fit (for example inside a closed commercial product), contact Product Design Lab through its website for a separate commercial licence.
 
-The page bundles [xterm.js](https://github.com/xtermjs/xterm.js) and its fit add-on (MIT) and Svelte (MIT). The build tools are MIT, Apache-2.0, MPL-2.0, ISC or BSD-3-Clause; all are compatible with the AGPL.
+The page bundles the two fonts above, [xterm.js](https://github.com/xtermjs/xterm.js) and its fit add-on (MIT) and Svelte (MIT). The build tools are MIT, Apache-2.0, MPL-2.0, ISC or BSD-3-Clause; all are compatible with the AGPL.

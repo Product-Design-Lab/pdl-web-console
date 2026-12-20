@@ -24,7 +24,8 @@
   export function size() { return { cols: term.cols, rows: term.rows }; }
 
   onMount(() => {
-    term = new Terminal({ fontFamily: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace', fontSize: 14, cursorBlink: true, scrollback: 10000, theme, screenReaderMode: true });
+    const family = () => getComputedStyle(document.documentElement).getPropertyValue("--font-console").trim();   // one font list for the whole page (app.css)
+    term = new Terminal({ fontFamily: family(), fontSize: 14, lineHeight: 1.35, letterSpacing: 0, cursorBlink: true, scrollback: 10000, theme, screenReaderMode: true });
     term.loadAddon(fitAddon);
     term.open(el);
     term.onData(d => ondata(d));
@@ -38,10 +39,13 @@
     };
     term.buffer.onBufferChange(reading);
     reading();
+    /* The cell size comes from the font, so measure again once it has loaded, or the column count would be wrong. */
+    let gone = false;
+    document.fonts.load("14px " + family().split(",")[0]).then(() => { if (gone) return; term.options.fontFamily = family() + " "; term.options.fontFamily = family(); fit(); });
     const ro = new ResizeObserver(fit);
     ro.observe(el);
     fit();
-    return () => { ro.disconnect(); term.dispose(); };
+    return () => { gone = true; ro.disconnect(); term.dispose(); };
   });
 
   $effect(() => { if (term) term.options.theme = theme; });

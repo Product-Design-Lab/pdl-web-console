@@ -1,3 +1,7 @@
+/* Two fonts, both under the SIL Open Font License (src/fonts/OFL-*.txt), Latin letters only, built into the page (no font server):
+ * Geist for the interface, JetBrains Mono for the terminal. Other scripts and symbols fall back to fonts on the computer. */
+@font-face { font-family: "Geist"; font-style: normal; font-weight: 100 900; font-display: swap; src: url("./fonts/geist-latin-wght.woff2") format("woff2"); unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 100 800; font-display: swap; src: url("./fonts/jetbrains-mono-latin-wght.woff2") format("woff2"); unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
 /* System colours and sizes in system style: light and dark, 44 pt touch targets (28 pt with a pointer). */
 :root {
   color-scheme: light dark;
@@ -10,7 +14,8 @@
   --banner-bg: #fff4e0; --banner-text: #5c3a00;
   --term-bg: #ffffff;
   --bar-bg: var(--bg-2); --backdrop: var(--term-bg); --card-edge: none; --banner-edge: transparent;   /* header, page behind the card, card outline, warning accent */
-  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font: "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-console: "JetBrains Mono", "Sarasa Mono SC", "SF Mono", Menlo, Consolas, monospace;   /* Sarasa (Chinese, same-width cells) is used only if the computer has it */
   --radius-sm: 10px; --radius-md: 14px; --radius-pill: 999px;
   --hit: 44px;
 }
@@ -76,7 +81,7 @@ body {
 .battery-menu summary { gap: 6px; font-size: .8125rem; color: var(--label-2); }
 .battery-off { gap: 6px; font-size: .8125rem; color: var(--label-2); opacity: .4; cursor: default; pointer-events: none; }
 
-.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: var(--hit); min-width: var(--hit); padding: 0 12px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--accent-text); font: 400 1rem/1 var(--font); cursor: pointer; list-style: none; transition: background .15s ease-out; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: var(--hit); min-width: var(--hit); padding: 0 12px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--accent-text); font: 500 1rem/1 var(--font); cursor: pointer; list-style: none; transition: background .15s ease-out; }
 @media (pointer: fine) { .btn { font-size: .8125rem; } }
 .btn::-webkit-details-marker { display: none; }
 .btn:hover { background: var(--fill-2); }
@@ -108,7 +113,7 @@ body {
 main { flex: 1; min-height: 0; min-width: 0; overflow: hidden; position: relative; background: var(--term-bg); }
 /* out of the flow, so the terminal's own size (80 columns before the first fit) can never push the page wider */
 #term { position: absolute; inset: 0; overflow: hidden; }
-#term .xterm { padding: 8px 0 0 12px; }   /* padding on the terminal itself: the fit calculation subtracts that, not the parent's, so the last row is never cut off */
+#term .xterm { padding: 8px 0 0 12px; font-variant-ligatures: none; }   /* padding on the terminal itself: the fit calculation subtracts that, not the parent's, so the last row is never cut off */
 .xterm .xterm-viewport { background-color: transparent !important; }
 
 .connect { position: absolute; inset: 0; z-index: 5; display: flex; padding: 24px; background: var(--backdrop); overflow-y: auto; }   /* the card centres when there is room and scrolls from its top when there is not (large text, 200% zoom) */
@@ -119,7 +124,7 @@ main { flex: 1; min-height: 0; min-width: 0; overflow: hidden; position: relativ
 .help p { color: inherit; }
 
 .keys { display: flex; gap: 4px; padding: 8px; overflow-x: auto; background: var(--bg-2); border-top: .5px solid var(--separator); }
-.key { flex: 1 1 0; min-width: var(--hit); min-height: var(--hit); padding: 0 4px; border: 0; border-radius: var(--radius-sm); background: var(--fill-2); color: var(--label); font: 500 .9375rem/1 ui-monospace, "SF Mono", Menlo, Consolas, monospace; cursor: pointer; }
+.key { flex: 1 1 0; min-width: var(--hit); min-height: var(--hit); padding: 0 4px; border: 0; border-radius: var(--radius-sm); background: var(--fill-2); color: var(--label); font: 500 .9375rem/1 var(--font-console); font-variant-ligatures: none; cursor: pointer; }
 .key:active { background: var(--fill); }
 
 @media (prefers-reduced-motion: reduce) { * { transition-duration: .01ms !important; } }
@@ -167,7 +172,7 @@ main { flex: 1; min-height: 0; min-width: 0; overflow: hidden; position: relativ
 .spinner { width: 18px; height: 18px; border-radius: 50%; border: 2.5px solid var(--fill); border-top-color: var(--accent-fill); animation: spin .8s linear infinite; flex: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } }
-.log { list-style: none; margin: 0; padding: 8px 10px; display: grid; gap: 4px; max-height: 40vh; overflow: auto; border-radius: var(--radius-sm); background: var(--fill-2); font: 400 .75rem/16px ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+.log { list-style: none; margin: 0; padding: 8px 10px; display: grid; gap: 4px; max-height: 40vh; overflow: auto; border-radius: var(--radius-sm); background: var(--fill-2); font: 400 .75rem/16px var(--font-console); font-variant-ligatures: none; }
 .log li { display: grid; grid-template-columns: 6ch 1fr; gap: 8px; color: var(--label-2); }
 .log li.now { color: var(--label); }
 .log .at { font-variant-numeric: tabular-nums; }

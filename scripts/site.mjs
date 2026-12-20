@@ -38,6 +38,7 @@ if (cmd === "stamp") {
   if (!existsSync(join(site, ".nojekyll"))) fail("site/.nojekyll is missing");
   const html = readFileSync(index, "utf8");
   if ((html.match(/<\/body>/g) ?? []).length !== 1) fail("index.html has more than one </body>: a tool that injects into it (Live Server) would break the page. Run npm run build");
+  if ((html.match(/data:font\/woff2;base64/g) ?? []).length < 2) fail("the two fonts are not built into index.html (the page must stay one file). Run npm run build");
   if (!/<script[\s>]/.test(html)) fail("index.html has no script");
   if (/(?:src|href)="\/(?!\/)/.test(html)) fail("index.html has a root-relative link, which breaks under a GitHub Pages base path");
   if (/(?:src|href)="https?:\/\/(?:localhost|127\.0\.0\.1)/.test(html)) fail("index.html points at a local server");
