@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert";
-import { availabilityNotes, describeError } from "../src/lib/help.ts";
+import { NOTIFY_STEP, availabilityNotes, describeError, failedWhilePairing, pairingText } from "../src/lib/help.ts";
 const chrome = (v: string | number) => "Mozilla/5.0 (X11; Linux x86_64) Chrome/" + v + " Safari/537.36";
 
 test("a good Chrome with both APIs has no notes", () => {
@@ -39,4 +39,14 @@ test("an unsupported or old browser gets the Chrome and Edge download pages", as
   assert.equal(browserLinks("Mozilla/5.0 Chrome/90.0 Safari/537.36").length, 2);   // too old
   assert.equal(browserLinks("Mozilla/5.0 Chrome/126.0 Safari/537.36").length, 0);  // fine
   assert.equal(browserLinks(undefined).length, 2);
+});
+test("any failure while turning on notifications is a pairing problem, at once or after a wait", () => {
+  assert.equal(failedWhilePairing(NOTIFY_STEP + " so the device can send text…"), true);
+  assert.equal(failedWhilePairing("Looking for the console service…"), false);
+  assert.equal(failedWhilePairing(undefined), false);
+});
+test("the pairing words say what to do, and Linux gets the helper", () => {
+  assert.match(pairingText("Mozilla/5.0 (X11; Linux x86_64) Chrome/130"), /pair-linux/);
+  assert.doesNotMatch(pairingText("Mozilla/5.0 (Windows NT 10.0) Chrome/130"), /Linux/);
+  assert.doesNotMatch(pairingText("Mozilla/5.0 (Linux; Android 14) Chrome/130"), /pair-linux/);
 });

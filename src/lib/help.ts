@@ -53,8 +53,12 @@ const NOTIFY_STEP = "Turning on notifications";
 const PAIRING_TEXT = "The device did not answer. It may need pairing: enter its passkey when your computer asks, within about 25 seconds. If nothing asked, remove the device in your computer's Bluetooth settings and connect again.";
 /** Linux desktops often show no passkey box at all, so the console points to the helper that asks for it. */
 const LINUX_PAIRING_NOTE = " On Linux, pair it once with scripts/pair-linux.mjs.";
+/** Pairing is the usual reason this step fails, and it fails either at once (no pairing agent on the computer) or after
+ *  PAIRING_SECONDS (nobody answered), so any failure here, not only a long wait, gets the pairing words. */
+const PAIRING_SECONDS = 30;
+function failedWhilePairing(lastStep: string | undefined): boolean { return !!lastStep && lastStep.startsWith(NOTIFY_STEP); }
 function pairingText(userAgent: string): string {
   return PAIRING_TEXT + (/Linux/.test(userAgent) && !/Android|CrOS/.test(userAgent) ? LINUX_PAIRING_NOTE : "");
 }
 
-export { NOTIFY_STEP, PAIRING_TEXT, pairingText, browserLinks, availabilityNotes, describeError, chromiumVersion, MIN_CHROMIUM };
+export { NOTIFY_STEP, PAIRING_SECONDS, PAIRING_TEXT, failedWhilePairing, pairingText, browserLinks, availabilityNotes, describeError, chromiumVersion, MIN_CHROMIUM };

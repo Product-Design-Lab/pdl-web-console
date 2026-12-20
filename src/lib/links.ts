@@ -8,7 +8,7 @@
  *   link.onInfo(info)              Bluetooth only: { manufacturer, model, firmware, battery }
  */
 
-import { NOTIFY_STEP } from "./help.ts";
+import { NOTIFY_STEP, PAIRING_SECONDS } from "./help.ts";
 
 const NUS_SERVICE = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";   // serial-over-Bluetooth console service
 const NUS_RX = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";        // we write here
@@ -81,7 +81,10 @@ class BleLink implements Link {
         const v = (e.target as BluetoothRemoteGATTCharacteristic).value!; this.onData(new Uint8Array(v.buffer, v.byteOffset, v.byteLength).slice());
       });
       this.onLog(NOTIFY_STEP + " so the device can send text (a device that needs pairing waits here)…");
-      await this.tx.startNotifications();
+      // A device that needs pairing makes this wait for the person to answer; never leave them waiting longer than that.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const tooLong = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error("No answer within " + PAIRING_SECONDS + " seconds")), PAIRING_SECONDS * 1000); });
+      try { await Promise.race([this.tx.startNotifications(), tooLong]); } finally { clearTimeout(timer); }
       this.onLog("Console is ready.");
     } catch (e) { try { this.device.gatt!.disconnect(); } catch (_) {} throw e; }
     this.readInfo(server).catch(() => {});                       // optional services: never block the console
