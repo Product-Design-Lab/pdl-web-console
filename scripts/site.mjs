@@ -25,6 +25,11 @@ function fail(msg) { console.error("site check failed: " + msg); process.exit(1)
 
 const [cmd] = process.argv.slice(2);
 if (cmd === "stamp") {
+  // SvelteKit's built-in error page is a string inside the script and contains a literal </body>. Tools that inject
+  // into the first </body> (VS Code Live Server) would then break the page. Escape every one but the real closing tag.
+  const html0 = readFileSync(join(site, "index.html"), "utf8");
+  const last = html0.lastIndexOf("</body>");
+  writeFileSync(join(site, "index.html"), html0.slice(0, last).replaceAll("</body>", "<\\/body>") + html0.slice(last));
   writeFileSync(stampFile, JSON.stringify({ sources: fingerprint() }, null, 2) + "\n");
   console.log("site/ stamped");
 } else if (cmd === "verify") {
@@ -32,6 +37,7 @@ if (cmd === "stamp") {
   if (!existsSync(index)) fail("site/index.html is missing: run npm run build");
   if (!existsSync(join(site, ".nojekyll"))) fail("site/.nojekyll is missing");
   const html = readFileSync(index, "utf8");
+  if ((html.match(/<\/body>/g) ?? []).length !== 1) fail("index.html has more than one </body>: a tool that injects into it (Live Server) would break the page. Run npm run build");
   if (!/<script[\s>]/.test(html)) fail("index.html has no script");
   if (/(?:src|href)="\/(?!\/)/.test(html)) fail("index.html has a root-relative link, which breaks under a GitHub Pages base path");
   if (/(?:src|href)="https?:\/\/(?:localhost|127\.0\.0\.1)/.test(html)) fail("index.html points at a local server");
