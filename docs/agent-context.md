@@ -1,41 +1,28 @@
 # Agent context
 
-For the next agent or person who works on this repo. Written by hand from the working sessions; refreshed before each push with `tools/save-context`.
-
-<!-- context-stamp: 2026-12-20 after f40ae56 -->
-
-## What this is
-A console for any device over **Bluetooth UART** or **USB serial**, in one HTML file for Chrome and Edge. It does the console and nothing else: no product names, no settings files, no lessons, no simulation, no per-product profiles, no ssh or pty shells, no Python bridge. Keep it that way; those belong in other repos.
+For the next agent or person who works on this repo. The README says what the console does and how to build it; this note keeps only what the README does not: the decisions and their reasons, what was never tested on hardware, and the rules.
 
 ## Decisions (and why)
-- **Pure web, no Python.** A browser reaches Bluetooth and USB directly, so the page needs no server. Automation that needs a program (headless capture, ssh) is out of scope here.
-- **Three Bluetooth services only:** a UART console service, Device Information, Battery. Chrome cannot list a device's services unless the page names them before connecting, so presets were chosen over a discovery list. A device without Nordic UART is refused with a message. Custom service IDs can be added later; it is a small change in `src/links.js`.
-- **Serial defaults:** 115200 baud, 8 data bits, no parity, 1 stop bit, editable on the connect screen.
+- **Pure web, no Python.** A browser reaches Bluetooth and USB directly, so the page needs no server. Anything that needs a program (headless capture, ssh) is out of scope, except the picture script in `scripts/screenshots/`, which is a developer tool and is not shipped.
+- **Three Bluetooth services only:** a UART console service, Device Information, Battery. Chrome cannot list a device's services unless the page names them before connecting, so presets were chosen over a discovery list.
 - **No configuration loading.** Everything is chosen on the page.
-- **Saving a session** writes a timestamped recording in asciinema's asciicast v2 layout (one JSON event per line: output, input, resize, marker) so full-screen programs like `top` replay exactly and new event kinds (graphics, values) can be added without breaking old files. A plain-text export is the second, lossy view.
-- **SvelteKit (Svelte 5) + TypeScript, built locally and the static site committed in `site/`** (adapter-static, `bundleStrategy: inline`, hash router, relative paths). GitHub only publishes `site/`; it never installs or builds. Release: `npm run deploy` (check, test, build, verify, `git add site`), then commit source and `site/` together. `npm run verify` catches a stale `site/`. Needs Node 24 (tests run `.ts` via type stripping; this SvelteKit uses `#lib` imports and TypeScript 7 with a content mapper). Rewritten from plain JS at the owner's request; the pure modules and their tests were kept.
-- **Static hosting** on GitHub Pages is the intended delivery (Web Bluetooth and Web Serial need https, localhost or a file). Not set up yet.
+- **Two save formats on purpose.** The `.cast` recording replays exactly (including full-screen programs like `top`) and can grow new event kinds; the plain-text file is for pasting into tickets and searching. Dropping the text file would lose that.
+- **The site is built locally and committed in `site/`** (adapter-static, one inlined page, hash router, relative paths). GitHub only publishes it and never installs or builds. `npm run verify` checks `site/` against a fingerprint of the sources, so an old build cannot be published by mistake.
+- **Fonts are built into `index.html`** (Geist for the interface, JetBrains Mono for the terminal, Latin letters only, SIL OFL, licences in `src/fonts/`), so the page stays one file with no font server. Chinese and symbols fall back to fonts on the computer.
+- **The page asks before nothing:** no `confirm()` before the Bluetooth chooser, because Chrome only opens it for a call made synchronously inside the click.
+- **Licence: AGPL-3.0-only.** Commercial use outside the AGPL needs a separate licence from Product Design Lab.
 
-## Layout
-`src/lib/recording.ts` recording and text export (pure, tested) · `src/lib/help.ts` plain-words messages (pure, tested) · `src/lib/links.ts` Bluetooth and serial behind one interface · `src/lib/themes.ts` palettes and keys · `src/lib/replay.ts` .cast parsing and the replay engine (pure, tested) · `src/lib/components/ReplayBar.svelte` the player bar · `src/routes/+page.svelte` the page · `src/lib/components/` terminal and connect card · `src/app.css` · `vite.config.ts` · `tests/` node:test.
+## Where things are
+`src/lib/` pure logic with tests in `tests/` (`session.ts` status, save choices and device rows; `connect.ts` connection phases and wording; `links.ts` Bluetooth and serial; `recording.ts`, `replay.ts`, `help.ts`, `themes.ts`, `contrast.ts`, `signal.ts`, `history.ts`) · `src/lib/components/` the connect card, progress, log, terminal and replay bar · `src/routes/+page.svelte` the page and its state · `src/app.css` all styles · `src/fonts/` the fonts and their licences · `scripts/site.mjs` build stamp and verify · `scripts/screenshots/` the picture tool · `docs/images/` the README pictures · `TODO.md` planned work (font and font-size options, star history).
 
-```bash
-npm test        # 17 tests, no dependencies
-npm run build   # SvelteKit -> site/index.html (one file), stamped
-npm run deploy  # check + test + build + verify + git add site
-```
+## Skills in `.claude/skills/`
+`release` (deploy, pictures, commit order) · `verify-ui` (checking a change with the simulated device) · `interface-rules` (the owner's settled UI decisions and the accessibility rules) · `project-neutral`.
 
-## What was verified, and what was not
-- Verified: unit tests; the page in a browser with a **fake** device (connect, typing, drop, reconnect, dark mode, disconnect, key bar, narrow layout, the recording and text export contents).
-- **Not verified:** a real Bluetooth device (pairing, 20-byte write chunks, Device Information and Battery reads), a real USB serial port, and the Save buttons' actual file download.
-
-## Open items
-- Test on a real Bluetooth board and a real serial port.
-- GitHub Pages workflow publishes the committed `site/` (no npm, no build on GitHub); live at https://product-design-lab.github.io/pdl-web-console/.
-- Decide whether to support custom Bluetooth service IDs (needed for devices that do not use the standard UART console service).
-- Bluetooth writes are cut at 20 bytes because Chrome does not report the negotiated size; a larger chunk would speed up pasting.
+## Not verified
+- A real Bluetooth device (pairing, 20-byte write chunks, Device Information and Battery reads), a real USB serial port, real screen readers, and the Save buttons' actual downloads. Everything else was checked in a browser against a simulated device.
+- Open: custom Bluetooth service IDs for devices that do not use the standard UART service; larger Bluetooth write chunks (Chrome does not report the negotiated size, so writes are cut at 20 bytes).
 
 ## Rules for agents here
-- Keep the repo project-neutral: no product or customer names in code, tests, docs or examples.
-- Commit or push only when the owner asks in that turn.
-- Before a push the owner may ask for `tools/save-context`: update this note first, then run it.
+- Keep the repo project-neutral (see the `project-neutral` skill).
+- Release steps are in the `release` skill; how to check a UI change is in `verify-ui`; settled design decisions are in `interface-rules`. Read `interface-rules` before changing anything visible.
+- Commit or push only when the owner asks in that turn. Never push to `master` without being told to.
