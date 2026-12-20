@@ -1,20 +1,60 @@
 # PDL Web Console
 
-A console for any device over **Bluetooth UART** or **USB serial**, in one HTML file. Open the page in Chrome or Edge (https://product-design-lab.github.io/pdl-web-console/), press **Bluetooth** or **USB cable**, and type. No install, no server, no Python. The page knows nothing about any product.
+A console for any device over **Bluetooth UART** or **USB serial**, in one HTML file. Open the page in Chrome or Edge (https://product-design-lab.github.io/pdl-web-console/), press **Bluetooth** or **USB cable**, and type. No install, no server, no Python. The page knows nothing about any product, and makes no network requests.
 
-## Use it
-- **Bluetooth.** Pressing **Bluetooth** opens a window with **Previously connected** devices (**Forget** removes one) and **Scan for devices…**, which opens the browser's own device list (a page cannot replace it). Devices with no name are left out of the scan. The page uses three standard services: a UART console service, Device Information and Battery. The header shows the manufacturer, model, firmware version and battery level when the device has them. A device without the console service is refused with a message. The page keeps its own short list (the last 8 devices it connected to, in this browser). A device the browser still remembers connects straight away; one that only the page remembers shows "· pick in list" and opens the browser's list narrowed to that name.
-- **USB cable.** The defaults are the common embedded ones (115200 baud, 8 data bits, no parity, 1 stop bit). Pressing **USB cable** first opens a small settings window where you can change them.
-- **While connecting** the start screen shows a spinner and a live log, one line per step with its time (waiting for you to choose, opening the link, finding the console service, turning on notifications), with a counter on the step in progress. After 6 seconds it adds a hint. **Cancel connection** stops a link that is being opened. If the attempt fails, the log stays under **Connection log** so you can see which step failed. The recording and replay options are hidden during an attempt.
-- **Save** appears only once a device is connected (and stays after Disconnect, until the next connection starts).
-- **Title bar.** On the right: the session **Save** button (a download icon; hover for its name), the connection status (a Bluetooth symbol for a Bluetooth link, a plug for USB, coloured by state; it opens a small menu with the status and, when the browser reports one, the signal strength as bars) and a red **Disconnect** button while connected (**Close replay** during a replay), then the theme button.
-- **Lost or ended links.** A banner offers **Reconnect** (same device) or **New connection**. The terminal keeps what was on screen.
-- **Touch keys** (Esc, Tab, arrows, ^C) appear on touch screens and narrow windows.
-- **Prompt.** A shell prints its prompt only when it receives input. If the device sends nothing by itself in the first 1.2 seconds after connecting, the page sends one Enter so the prompt appears. A device that talks on its own is left alone.
-- **Replay.** On the connect screen, **Open a recording to replay…** takes a `.cast` file (one this console saved, or any asciicast v2 file); **Replay** then plays it in the terminal like a video: play/pause, a draggable timeline, the time, and a speed choice (0.5× to 8×) at the bottom of the page. Space plays and pauses, the left and right arrows jump 5 seconds, and notes in the recording (such as "connection lost") show beside the controls. **Close replay** returns to the start screen.
-- **Light and dark** follow the system; the button at the right edge overrides it.
-- **Save.** *Recording (.cast)* is every byte received and every key typed with its time, in asciinema's "asciicast v2" text format: it replays full-screen programs such as `top` exactly, and new event kinds can be added later without breaking old files. *Plain text (.txt)* is the device's output with colours and cursor codes removed.
-- Chrome on Linux has Web Bluetooth off by default: open `chrome://flags/#enable-web-bluetooth`, set it to Enabled, relaunch. The page says so when it is needed.
+![Connecting to a device, typing a command and opening the device information](docs/images/connect.gif)
+
+*The pictures in this file are made by `npm run screenshots` from a simulated device, so they never go out of date. See [Pictures](#pictures).*
+
+## Connect
+
+| | |
+|---|---|
+| ![The start screen: Bluetooth, USB cable, Replay](docs/images/start.png) | **Three buttons.** **Bluetooth** and **USB cable** connect; **Replay** plays back a saved recording. |
+| ![Remembered devices in a list inside the card](docs/images/bluetooth-list.png) | **Remembered devices.** With none remembered, Bluetooth opens Chrome's own device list straight away (a page cannot restyle it, and devices with no name are left out). Otherwise it opens this list in the same card: × forgets a device and **+ Add a device…** opens Chrome's list. The page remembers the last 8 devices it connected to, in this browser. |
+| ![The connecting screen with a spinner, the phase, the elapsed time and Cancel Connection](docs/images/connecting.png) | **Connecting.** The phase, the elapsed time, help when a step is slow (including pairing help) and **Cancel Connection**, which works at every moment. **Connection Details** holds the timestamped log. A failed attempt says why in plain words and offers **Try Again** and **Choose Another Device**. Screen readers hear phase changes only, never the timer. |
+
+**USB cable** first opens a small settings window; the defaults are the common embedded ones (115200 baud, 8 data bits, no parity, 1 stop bit). Bluetooth needs a device with the standard UART console service; it also reads the Device Information and Battery services when the device has them. A device without the console service is refused with a message.
+
+## Use the console
+
+![A terminal session with the title bar: device name, battery, Save, status, Disconnect and theme](docs/images/connected.png)
+
+A shell prints its prompt only when it receives input. If the device sends nothing by itself in the first 1.2 seconds, the page sends one Enter so the prompt appears; a device that talks on its own is left alone.
+
+| | |
+|---|---|
+| ![The device name opened to show name, manufacturer, model and firmware](docs/images/device-info.png) | **Device information.** The name opens a list of what the device reports about itself (name, manufacturer, model, firmware). Only reported values are shown; a device that reports nothing gets a plain title. |
+| ![The battery menu](docs/images/battery.png) | **Battery.** The level the device reports. Greyed out when it reports none. |
+| ![The connection status panel](docs/images/status.png) | **Status.** The Bluetooth symbol or plug and "Connected". The panel shows transport, device, signal, time connected, last activity and data in (↓) and out (↑); unknown values are left out. |
+| ![The Save menu with the size of each file](docs/images/save.png) | **Save** (after a connection; it stays until the next one starts). The menu shows the size of each file. Saving clears the "(not saved yet)" mark that screen readers hear and shows a short "saved" note. |
+| ![The theme menu: System, Light, Dark, Aubergine](docs/images/theme-menu.png) | **Theme.** System, Light, Dark or Aubergine. |
+
+**Disconnect** keeps the recording. When a link drops, a banner offers **Reconnect** (same device) or **New connection**, and the terminal keeps what was on screen. Escape closes any menu and puts focus back on its button.
+
+### The two save formats
+- **Recording (.cast)** is every byte received and every key typed, with its time, in asciinema's "asciicast v2" format. It replays full-screen programs such as `top` exactly, and any asciicast player can open it.
+- **Plain text (.txt)** is only the device's output with colours and cursor codes removed. Use it to paste into a ticket or an email, or to search and compare. It cannot be replayed.
+
+## Light, dark and small screens
+
+![The same session in the light, dark and aubergine themes](docs/images/themes.png)
+
+![A phone-sized window: icons instead of words, and touch keys for Esc, Tab, arrows and ^C](docs/images/phone.png)
+
+On a narrow window the words in the title bar become icons, and touch keys (Esc, Tab, arrows, ^C) appear. Touch screens get them too.
+
+## Replay
+
+![Replaying a recording with play, a timeline and speed](docs/images/replay.png)
+
+**Replay** takes a `.cast` file (one this console saved, or any asciicast v2 file) and plays it in the terminal like a video: play/pause, a draggable timeline, the time and a speed from 0.5× to 8×. Space plays and pauses, the arrows jump 5 seconds, and notes in the recording (such as "connection lost") show beside the controls. **Close replay** returns to the start screen.
+
+**Chrome on Linux** has Web Bluetooth off by default: open `chrome://flags/#enable-web-bluetooth`, set it to Enabled, relaunch. The page says so when it is needed.
+
+## Pictures
+
+`npm run screenshots` rebuilds every picture in `docs/images/` (and so this file) from the built page in `site/`. Headless Chrome runs the real page against a simulated device (`scripts/screenshots/demo-device.js`: made-up name and manufacturer, a small shell with `help`, `version`, `battery` and `uptime`), clicks through it and saves the images; Python with Pillow joins the frames into the GIF and the theme comparison. Run `npm run deploy` first so `site/` is current, then `npm run screenshots`, and commit the changed images. It needs Chrome (set `CHROME=/path/to/chrome` if it is not at `/usr/bin/google-chrome`).
 
 ## Develop, build and deploy
 SvelteKit (Svelte 5) and TypeScript. **The site is built on your machine and committed with the source; GitHub only publishes it** (no `npm install` or build runs on GitHub). Needs Node 24.
@@ -28,6 +68,7 @@ npm run build     # compile the static site into site/ (one index.html, script a
 npm run preview   # serve the production build locally
 npm run verify    # check site/ is complete and was built from the current sources
 npm run deploy    # check + test + build + verify, then `git add site` (stages only; it never commits or pushes)
+npm run screenshots   # rebuild the pictures in docs/images/ for this README (needs Chrome and Python with Pillow)
 ```
 
 **Release procedure.** Edit the source, run `npm run deploy`, review `git status`, then commit the source and `site/` together and push to `master`. The *Pages* workflow publishes `site/` as it is (it triggers only when `site/` or the workflow changes).
@@ -46,3 +87,58 @@ npm run deploy    # check + test + build + verify, then `git add site` (stages o
 
 
 Not here on purpose: lessons, simulation, per-product profiles, ssh/pty shells, a Python bridge.
+
+## Accessibility
+- Terminal output is available to screen readers (xterm's screen-reader mode). The full-screen dashboard (`top`, which uses the alternate screen) is redrawn every second, so it is not read out; the console is described as a live dashboard instead, and Q or Control C leaves it.
+- Tab is sent to the device (shell completion), so **Shift+Tab** leaves the console for keyboard users.
+- All 16 terminal text colours reach 4.5:1 on their background in every theme (`tests/themes.test.ts`). "Black" on dark themes and "white" on the light theme are mid grey for that reason.
+- Output that the device itself lays out (the width of `help` and `top`, the wording of `probe`) comes from the device, not from this page.
+
+## Roadmap: embed in other web apps
+
+**Feature request.** Let another web app embed the console beside its own content (for example a tutorial on the left and the console on the right), run commands on the device, read the replies and check them, and guide the user, or with their consent take control, to complete tasks.
+
+**Requirements**
+- A plain embed works with an `<iframe allow="bluetooth; serial">` today; no changes needed.
+- An embed mode (`?embed=1`): no footer, a slim header, fills its container, options for theme and read-only.
+- A message API between host and console, with request ids and a version handshake: `run(cmd, { until, expect, timeout })` returns the output, `send`, `clear`, and events for connection state, output and user input.
+- Guide actions: highlight a control, show a caption, prefill the command line without running it.
+- Control modes the user can see and change: **Watch** (host reads), **Guide** (host highlights and prefills), **Drive** (host runs commands).
+- Safety: the host's origin must be on an allowlist; Drive mode needs the user's consent each session, a visible banner with a **Stop** button, a required list of allowed commands, a click to confirm any command marked dangerous, and host-sent commands marked in recordings.
+- The user always chooses the device themselves: browsers require a real click for the Bluetooth and USB choosers.
+- A small `<pdl-console>` element that wraps the iframe and the messages, a guide, and a demo page (tutorial left, console right, simulated device).
+
+**Not planned:** turning the app into a Svelte component or npm package. It relies on page-level styles and key handling, and the iframe already isolates it.
+
+**Progress** (update the status as work lands)
+
+| # | Step | Status |
+|---|---|---|
+| 1 | Plain iframe embed (`allow="bluetooth; serial"`) | Works today, untested in a real host |
+| 2 | Embed mode and options | Not started |
+| 3 | Message layer: ids, origin allowlist, handshake | Not started |
+| 4 | `run`, prompt detection, output events | Not started |
+| 5 | Modes, consent banner, Stop, command allowlist | Not started |
+| 6 | Highlight, caption, prefill | Not started |
+| 7 | `<pdl-console>` element, guide, demo page | Not started |
+
+```mermaid
+flowchart LR
+  A["1 Plain iframe<br/>works today"]:::done --> B["2 Embed mode"]:::todo
+  B --> C["3 Message layer"]:::todo
+  C --> D["4 run + output"]:::todo
+  C --> F["6 Guide actions"]:::todo
+  D --> E["5 Modes + safety"]:::todo
+  F --> E
+  E --> G["7 Element, guide, demo"]:::todo
+  classDef done fill:#d1f2d9,stroke:#1a7f37,color:#0b3d1a
+  classDef todo fill:#eee,stroke:#8e8e93,color:#333
+```
+
+Green is done, grey is not started. The README table and this graph are updated together.
+
+## Licence
+
+Copyright © Product Design Lab. Licensed under the [GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`). You may use, study, change and share this console. If you distribute a modified version, or let people use one over a network, you must offer them the source of your changes under the same licence. For use that the AGPL does not fit (for example inside a closed commercial product), contact Product Design Lab through its website for a separate commercial licence.
+
+The page bundles [xterm.js](https://github.com/xtermjs/xterm.js) and its fit add-on (MIT) and Svelte (MIT). The build tools are MIT, Apache-2.0, MPL-2.0, ISC or BSD-3-Clause; all are compatible with the AGPL.

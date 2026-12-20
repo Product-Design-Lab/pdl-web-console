@@ -3,8 +3,9 @@
   import { Terminal } from "@xterm/xterm";
   import { FitAddon } from "@xterm/addon-fit";
   import "@xterm/xterm/css/xterm.css";
+  import { terminalReading } from "#lib/session";
 
-  let { theme, ondata, onresize }: { theme: Record<string, string>; ondata: (d: string) => void; onresize: (s: { cols: number; rows: number }) => void } = $props();
+  let { theme, ondata, onresize, inactive = false }: { theme: Record<string, string>; ondata: (d: string) => void; onresize: (s: { cols: number; rows: number }) => void; inactive?: boolean } = $props();   // inactive: hidden behind the connect card, so not reachable by keyboard or screen reader
   let el: HTMLDivElement;
   let term: Terminal;
   const fitAddon = new FitAddon();
@@ -23,11 +24,20 @@
   export function size() { return { cols: term.cols, rows: term.rows }; }
 
   onMount(() => {
-    term = new Terminal({ fontFamily: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace', fontSize: 14, cursorBlink: true, scrollback: 10000, theme });
+    term = new Terminal({ fontFamily: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace', fontSize: 14, cursorBlink: true, scrollback: 10000, theme, screenReaderMode: true });
     term.loadAddon(fitAddon);
     term.open(el);
     term.onData(d => ondata(d));
     term.onResize(s => onresize(s));
+    /* Tab goes to the device (shell completion), so Shift+Tab is the way out of the console for keyboard users. */
+    term.attachCustomKeyEventHandler(e => !(e.key === "Tab" && e.shiftKey && e.type === "keydown"));
+    const reading = () => {
+      const r = terminalReading(term.buffer.active.type === "alternate");
+      term.options.screenReaderMode = r.screenReaderMode;
+      term.textarea?.setAttribute("aria-label", r.label.replace(/\.$/, "") + ". Tab is sent to the device; press Shift+Tab to leave the console.");
+    };
+    term.buffer.onBufferChange(reading);
+    reading();
     const ro = new ResizeObserver(fit);
     ro.observe(el);
     fit();
@@ -37,4 +47,4 @@
   $effect(() => { if (term) term.options.theme = theme; });
 </script>
 
-<div id="term" class={{ fixed }} bind:this={el} aria-label="Console output and input"></div>
+<div id="term" class={{ fixed }} bind:this={el} inert={inactive} aria-hidden={inactive}></div>
