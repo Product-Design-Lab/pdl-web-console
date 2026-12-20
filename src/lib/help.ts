@@ -50,6 +50,11 @@ function describeError(err: unknown, kind: "ble" | "serial"): { text: string; qu
 
 /** The step where a device that needs pairing makes the connection stall: the first write to it asks for an encrypted link. */
 const NOTIFY_STEP = "Turning on notifications";
-const PAIRING_TEXT = "The device did not answer while the console was being opened. This usually means it needs to be paired first: watch for a pairing request from your computer's Bluetooth (a notification or a small window) and enter the passkey for the device within about 25 seconds. If you never saw a request, remove the device in your computer's Bluetooth settings and connect again.";
+const PAIRING_TEXT = "The device did not answer. It may need pairing: enter its passkey when your computer asks, within about 25 seconds. If nothing asked, remove the device in your computer's Bluetooth settings and connect again.";
+/** Linux desktops often show no passkey box at all, so the console points to the helper that asks for it. */
+const LINUX_PAIRING_NOTE = " On Linux, pair it once with scripts/pair-linux.mjs.";
+function pairingText(userAgent: string): string {
+  return PAIRING_TEXT + (/Linux/.test(userAgent) && !/Android|CrOS/.test(userAgent) ? LINUX_PAIRING_NOTE : "");
+}
 
-export { NOTIFY_STEP, PAIRING_TEXT, browserLinks, availabilityNotes, describeError, chromiumVersion, MIN_CHROMIUM };
+export { NOTIFY_STEP, PAIRING_TEXT, pairingText, browserLinks, availabilityNotes, describeError, chromiumVersion, MIN_CHROMIUM };

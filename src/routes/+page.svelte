@@ -9,7 +9,7 @@
   import ReplayBar from "#lib/components/ReplayBar.svelte";
   import { parseCast, createReplay, formatTime } from "#lib/replay";
   import { barsFor, SIGNAL_MAX_AGE_S } from "#lib/signal";
-  import { NOTIFY_STEP, PAIRING_TEXT, browserLinks } from "#lib/help";
+  import { NOTIFY_STEP, pairingText, browserLinks } from "#lib/help";
   import { statusView, SAVE_CHOICES, THEME_CHOICES, savedMessage, connectionDetails, deviceRows, formatBytes, type Status, type Transport } from "#lib/session";
   import { loadHistory, remember, forgetEntry, mergeKnown, type KnownEntry } from "#lib/history";
 
@@ -196,7 +196,7 @@
       link = null; failed = true;
       const step = log[log.length - 1], waited = (performance.now() - lastLineAt) / 1000;
       logLine("Failed: " + (e instanceof Error ? e.message : String(e)));
-      if (step?.text.startsWith(NOTIFY_STEP) && waited > 5) fail(PAIRING_TEXT, kind, l); else report(e, kind, l);   // a long stall here is almost always pairing
+      if (step?.text.startsWith(NOTIFY_STEP) && waited > 5) fail(pairingText(navigator.userAgent), kind, l); else report(e, kind, l);   // a long stall here is almost always pairing
     }
   }
 

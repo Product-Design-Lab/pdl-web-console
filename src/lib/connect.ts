@@ -24,7 +24,7 @@ export function phaseText(p: Phase, name: string | null): string {
 
 /** Help shown while waiting. Depends on how long the current step has taken; the words change only at the thresholds. */
 export function waitHint(waitedSeconds: number, lastLine: string, attempt: "ble" | "serial"): string {
-  if (waitedSeconds >= 4 && lastLine.startsWith(NOTIFY_STEP)) return "The device may be asking to pair. Watch for a pairing request from your computer's Bluetooth (a notification or a small window) and enter the passkey for the device.";
+  if (waitedSeconds >= 4 && lastLine.startsWith(NOTIFY_STEP)) return "The device may be asking to pair. Enter its passkey when your computer asks.";
   if (waitedSeconds < 6) return "";
   return attempt === "ble"
     ? "Still waiting. Check that the device is on and close to the computer, and that no other app or computer is connected to it."

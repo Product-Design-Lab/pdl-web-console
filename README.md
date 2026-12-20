@@ -52,6 +52,8 @@ On a narrow window the words in the title bar become icons, and touch keys (Esc,
 
 **Chrome on Linux** has Web Bluetooth off by default: open `chrome://flags/#enable-web-bluetooth`, set it to Enabled, relaunch. The page says so when it is needed.
 
+**Pairing on Linux (Ubuntu).** A device that asks for a passkey may get no passkey box on a Linux desktop, and the connection then times out. A browser cannot type the passkey, so pair once from a terminal: `node scripts/pair-linux.mjs [address]` asks for the passkey and pairs through `bluetoothctl` (BlueZ). The console connects without asking afterwards. If a device was paired before and no longer answers, remove it first with `bluetoothctl remove <address>`.
+
 ## Pictures
 
 `npm run screenshots` rebuilds every picture in `docs/images/` (and so this file) from the built page in `site/`. Headless Chrome runs the real page against a simulated device (`scripts/screenshots/demo-device.js`: made-up name and manufacturer, a small shell with `help`, `version`, `battery` and `uptime`), clicks through it and saves the images; Python with Pillow joins the frames into the GIF and the theme comparison. Run `npm run deploy` first so `site/` is current, then `npm run screenshots`, and commit the changed images. It needs Chrome (set `CHROME=/path/to/chrome` if it is not at `/usr/bin/google-chrome`).
