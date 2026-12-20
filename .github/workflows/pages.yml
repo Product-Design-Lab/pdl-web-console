@@ -1,10 +1,12 @@
-# Tests, builds and publishes the console to GitHub Pages on every push to master.
-# One-time setup in the repo: Settings > Pages > Build and deployment > Source: "GitHub Actions".
+# Publishes the committed static site in site/ to GitHub Pages. It builds nothing: no npm install, no compile.
+# The site is built on a developer machine with `npm run deploy` and committed together with the source.
+# One-time setup in the repo: Settings > Pages > Build and deployment > Source: "GitHub Actions"; Enforce HTTPS on.
 name: Pages
 
 on:
   push:
     branches: [master]
+    paths: [site/**, .github/workflows/pages.yml]
   workflow_dispatch:
 
 permissions:
@@ -17,32 +19,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: npm test
-      - run: npm run build
-      - name: The committed web-console.html must match the build
-        run: git diff --exit-code web-console.html
-      - name: Assemble the site
-        run: |
-          mkdir _site
-          cp web-console.html _site/index.html
-          touch _site/.nojekyll
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: _site
-
   deploy:
-    needs: build
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
       - id: deployment
         uses: actions/deploy-pages@v4

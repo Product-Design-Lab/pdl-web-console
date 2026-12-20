@@ -2,12 +2,12 @@ import adapter from "@sveltejs/adapter-static";
 import { sveltekit } from "@sveltejs/kit/vite";
 import { defineConfig } from "vite";
 
-// A static site written to build/.
+// A static site written to site/ and committed with the source: GitHub only publishes it, it never builds it.
 // Script and styles are inlined into the page, and paths are relative, so it works from a file and under any
 // base path such as https://product-design-lab.github.io/pdl-web-console/.
 export default defineConfig({
   plugins: [sveltekit({
-    adapter: adapter({ strict: true }),
+    adapter: adapter({ pages: "site", assets: "site", precompress: false, strict: true }),   // committed output, published as is
     output: { bundleStrategy: "inline" },
     paths: { relative: true },
     router: { type: "hash" },   // works from any address: a file, a sub-folder, GitHub Pages

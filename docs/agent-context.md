@@ -9,19 +9,20 @@ A console for any device over **Bluetooth UART** or **USB serial**, in one HTML 
 
 ## Decisions (and why)
 - **Pure web, no Python.** A browser reaches Bluetooth and USB directly, so the page needs no server. Automation that needs a program (headless capture, ssh) is out of scope here.
-- **Three Bluetooth services only:** Nordic UART (the console), Device Information, Battery. Chrome cannot list a device's services unless the page names them before connecting, so presets were chosen over a discovery list. A device without Nordic UART is refused with a message. Custom service IDs can be added later; it is a small change in `src/links.js`.
-- **Serial defaults are the nRF ones:** 115200 baud, 8 data bits, no parity, 1 stop bit, editable on the connect screen.
+- **Three Bluetooth services only:** a UART console service, Device Information, Battery. Chrome cannot list a device's services unless the page names them before connecting, so presets were chosen over a discovery list. A device without Nordic UART is refused with a message. Custom service IDs can be added later; it is a small change in `src/links.js`.
+- **Serial defaults:** 115200 baud, 8 data bits, no parity, 1 stop bit, editable on the connect screen.
 - **No configuration loading.** Everything is chosen on the page.
 - **Saving a session** writes a timestamped recording in asciinema's asciicast v2 layout (one JSON event per line: output, input, resize, marker) so full-screen programs like `top` replay exactly and new event kinds (graphics, values) can be added without breaking old files. A plain-text export is the second, lossy view.
-- **One HTML file, xterm.js vendored,** so it works offline and from disk. No framework: the app is about 900 lines of plain JavaScript. Revisit a framework only if the UI grows (charts, panels).
+- **SvelteKit (Svelte 5) + TypeScript, built locally and the static site committed in `site/`** (adapter-static, `bundleStrategy: inline`, hash router, relative paths). GitHub only publishes `site/`; it never installs or builds. Release: `npm run deploy` (check, test, build, verify, `git add site`), then commit source and `site/` together. `npm run verify` catches a stale `site/`. Needs Node 24 (tests run `.ts` via type stripping; this SvelteKit uses `#lib` imports and TypeScript 7 with a content mapper). Rewritten from plain JS at the owner's request; the pure modules and their tests were kept.
 - **Static hosting** on GitHub Pages is the intended delivery (Web Bluetooth and Web Serial need https, localhost or a file). Not set up yet.
 
 ## Layout
-`src/recording.js` recording and text export (pure, tested) · `src/help.js` plain-words messages (pure, tested) · `src/links.js` Bluetooth and serial behind one interface · `src/app.js` the page · `src/index.html`, `src/style.css` · `vendor/` xterm.js · `build.mjs` builds `web-console.html` (committed) · `tests/` node:test.
+`src/lib/recording.ts` recording and text export (pure, tested) · `src/lib/help.ts` plain-words messages (pure, tested) · `src/lib/links.ts` Bluetooth and serial behind one interface · `src/lib/themes.ts` palettes and keys · `src/lib/replay.ts` .cast parsing and the replay engine (pure, tested) · `src/lib/components/ReplayBar.svelte` the player bar · `src/routes/+page.svelte` the page · `src/lib/components/` terminal and connect card · `src/app.css` · `vite.config.ts` · `tests/` node:test.
 
 ```bash
 npm test        # 17 tests, no dependencies
-npm run build   # src/ + vendor/ -> web-console.html
+npm run build   # SvelteKit -> site/index.html (one file), stamped
+npm run deploy  # check + test + build + verify + git add site
 ```
 
 ## What was verified, and what was not
@@ -30,8 +31,8 @@ npm run build   # src/ + vendor/ -> web-console.html
 
 ## Open items
 - Test on a real Bluetooth board and a real serial port.
-- GitHub Pages workflow (test, build, publish `web-console.html`); the repo has no remote yet.
-- Decide whether to support custom Bluetooth service IDs (needed for devices that do not use Nordic UART).
+- GitHub Pages workflow publishes the committed `site/` (no npm, no build on GitHub); live at https://product-design-lab.github.io/pdl-web-console/.
+- Decide whether to support custom Bluetooth service IDs (needed for devices that do not use the standard UART console service).
 - Bluetooth writes are cut at 20 bytes because Chrome does not report the negotiated size; a larger chunk would speed up pasting.
 
 ## Rules for agents here
