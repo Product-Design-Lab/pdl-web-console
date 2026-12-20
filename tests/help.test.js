@@ -22,6 +22,9 @@ test("cancelling a picker is quiet", () => {
 test("a device without Nordic UART says so", () => {
   assert.match(describeError({ name: "NotFoundError", message: "No Services matching UUID 6e40 found in Device." }, "ble").text, /no Nordic UART/);
 });
+test("Bluetooth switched off says so", () => {
+  assert.match(describeError({ name: "NotFoundError", message: "Bluetooth adapter not available." }, "ble").text, /switched off/);
+});
 test("a busy serial port says what to close", () => {
   assert.match(describeError({ name: "NetworkError", message: "Failed to open serial port." }, "serial").text, /in use/);
 });

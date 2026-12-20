@@ -27,6 +27,7 @@ function describeError(err, kind) {
   if (/cancel|no port selected|no device selected/i.test(msg)) return { quiet: true, text: "" };
   if (name === "SecurityError") return { text: "The browser blocked access. Open this page from a file, from https:// or from http://localhost." };
   if (kind === "ble") {
+    if (/adapter/i.test(msg)) return { text: "Bluetooth is switched off or missing on this computer. Switch it on and try again." };
     if (name === "NotFoundError" && /service/i.test(msg)) return { text: "This device has no Nordic UART service, so there is no console to open. Pick a different device." };
     if (name === "NetworkError" || /GATT/i.test(msg)) return { text: "Could not connect. Switch the device on, move it closer, and make sure no other app or computer is connected to it." };
   } else {

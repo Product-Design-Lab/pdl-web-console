@@ -43,7 +43,7 @@ function applyTheme() {
   term.options.theme = isDark() ? THEMES.dark : THEMES.light;
   $("theme").setAttribute("aria-label", isDark() ? "Switch to light mode" : "Switch to dark mode");
 }
-try { const t = localStorage.getItem("theme"); if (t) document.documentElement.dataset.theme = t; } catch (_) {}
+try { const t = localStorage.getItem("theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (_) {}
 $("theme").onclick = () => {
   const next = isDark() ? "light" : "dark";
   document.documentElement.dataset.theme = next;
@@ -84,7 +84,10 @@ async function openLink(l, resuming) {
   $("help").hidden = true;
   l.onData = bytes => { rec.out(bytes); term.write(bytes); unsaved = true; $("save-menu").hidden = false; };
   l.onInfo = showInfo;
-  l.onClose = () => { if (link !== l) return; rec.marker("connection lost"); setStatus("lost"); };
+  l.onClose = () => {   // a USB unplug can report twice (the port event and the read loop): the second is ignored
+    if (link !== l || (status !== "connected" && status !== "connecting")) return;
+    rec.marker("connection lost"); setStatus("lost");
+  };
   try { await l.open(); }
   catch (e) { setStatus(resuming ? previous : "idle"); throw e; }
   link = l;
@@ -95,8 +98,7 @@ async function openLink(l, resuming) {
 
 async function begin(kind) {
   let l;
-  try {
-    if (!discardOk()) return;
+  try {   // no confirm() before the picker: the browser only opens it shortly after the click
     l = kind === "ble" ? await BleLink.pick() : await SerialLink.pick(serialOptions());
   } catch (e) { return report(e, kind); }
   try {

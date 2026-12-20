@@ -26,6 +26,8 @@ jobs:
           node-version: 22
       - run: npm test
       - run: npm run build
+      - name: The committed web-console.html must match the build
+        run: git diff --exit-code web-console.html
       - name: Assemble the site
         run: |
           mkdir _site

@@ -493,6 +493,7 @@ function describeError(err, kind) {
   if (/cancel|no port selected|no device selected/i.test(msg)) return { quiet: true, text: "" };
   if (name === "SecurityError") return { text: "The browser blocked access. Open this page from a file, from https:// or from http://localhost." };
   if (kind === "ble") {
+    if (/adapter/i.test(msg)) return { text: "Bluetooth is switched off or missing on this computer. Switch it on and try again." };
     if (name === "NotFoundError" && /service/i.test(msg)) return { text: "This device has no Nordic UART service, so there is no console to open. Pick a different device." };
     if (name === "NetworkError" || /GATT/i.test(msg)) return { text: "Could not connect. Switch the device on, move it closer, and make sure no other app or computer is connected to it." };
   } else {
@@ -663,7 +664,7 @@ function applyTheme() {
   term.options.theme = isDark() ? THEMES.dark : THEMES.light;
   $("theme").setAttribute("aria-label", isDark() ? "Switch to light mode" : "Switch to dark mode");
 }
-try { const t = localStorage.getItem("theme"); if (t) document.documentElement.dataset.theme = t; } catch (_) {}
+try { const t = localStorage.getItem("theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (_) {}
 $("theme").onclick = () => {
   const next = isDark() ? "light" : "dark";
   document.documentElement.dataset.theme = next;
@@ -704,7 +705,10 @@ async function openLink(l, resuming) {
   $("help").hidden = true;
   l.onData = bytes => { rec.out(bytes); term.write(bytes); unsaved = true; $("save-menu").hidden = false; };
   l.onInfo = showInfo;
-  l.onClose = () => { if (link !== l) return; rec.marker("connection lost"); setStatus("lost"); };
+  l.onClose = () => {   // a USB unplug can report twice (the port event and the read loop): the second is ignored
+    if (link !== l || (status !== "connected" && status !== "connecting")) return;
+    rec.marker("connection lost"); setStatus("lost");
+  };
   try { await l.open(); }
   catch (e) { setStatus(resuming ? previous : "idle"); throw e; }
   link = l;
@@ -715,8 +719,7 @@ async function openLink(l, resuming) {
 
 async function begin(kind) {
   let l;
-  try {
-    if (!discardOk()) return;
+  try {   // no confirm() before the picker: the browser only opens it shortly after the click
     l = kind === "ble" ? await BleLink.pick() : await SerialLink.pick(serialOptions());
   } catch (e) { return report(e, kind); }
   try {
