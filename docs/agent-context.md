@@ -2,7 +2,7 @@
 
 For the next agent or person who works on this repo. Written by hand from the working sessions; refreshed before each push with `tools/save-context`.
 
-<!-- context-stamp: never -->
+<!-- context-stamp: 2026-12-20 after f40ae56 -->
 
 ## What this is
 A console for any device over **Bluetooth UART** or **USB serial**, in one HTML file for Chrome and Edge. It does the console and nothing else: no product names, no settings files, no lessons, no simulation, no per-product profiles, no ssh or pty shells, no Python bridge. Keep it that way; those belong in other repos.
