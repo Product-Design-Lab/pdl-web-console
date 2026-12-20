@@ -1,0 +1,6 @@
+{
+  "name": "pdl-web-console",
+  "private": true,
+  "description": "A console for any device over Bluetooth UART or USB serial, in one HTML file for Chrome and Edge.",
+  "scripts": { "build": "node build.mjs", "test": "node --test tests/*.test.js" }
+}

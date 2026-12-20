@@ -1,0 +1,27 @@
+const test = require("node:test"), assert = require("node:assert");
+const { availabilityNotes, describeError } = require("../src/help.js");
+const chrome = v => "Mozilla/5.0 (X11; Linux x86_64) Chrome/" + v + " Safari/537.36";
+
+test("a good Chrome with both APIs has no notes", () => {
+  assert.deepEqual(availabilityNotes({ bluetooth: {}, serial: {} }, { ua: chrome(130), platform: "Linux x86_64", secure: true }), []);
+});
+test("Firefox and Safari are told to use Chrome or Edge", () => {
+  const n = availabilityNotes({}, { ua: "Mozilla/5.0 Firefox/120.0", platform: "Linux", secure: true });
+  assert.equal(n.length, 1); assert.match(n[0], /Chrome or Edge/);
+});
+test("an old Chrome is told to update", () => {
+  assert.match(availabilityNotes({ bluetooth: {}, serial: {} }, { ua: chrome(100), platform: "MacIntel", secure: true })[0], /out of date.*110/);
+});
+test("Chrome on Linux without Web Bluetooth gets the flag", () => {
+  assert.match(availabilityNotes({ serial: {} }, { ua: chrome(130), platform: "Linux x86_64", secure: true })[0], /enable-web-bluetooth/);
+});
+test("cancelling a picker is quiet", () => {
+  assert.equal(describeError({ name: "NotFoundError", message: "User cancelled the requestDevice() chooser." }, "ble").quiet, true);
+  assert.equal(describeError({ name: "NotFoundError", message: "No port selected by the user." }, "serial").quiet, true);
+});
+test("a device without Nordic UART says so", () => {
+  assert.match(describeError({ name: "NotFoundError", message: "No Services matching UUID 6e40 found in Device." }, "ble").text, /no Nordic UART/);
+});
+test("a busy serial port says what to close", () => {
+  assert.match(describeError({ name: "NetworkError", message: "Failed to open serial port." }, "serial").text, /in use/);
+});
