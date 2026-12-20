@@ -8,3 +8,6 @@ A menu like the theme menu (an "Aa" button next to the theme button, a labelled 
 - After any terminal change: measure the cells again and call `fit()` (as Terminal.svelte already does once the font has loaded).
 - On a narrow window the button shows only its icon, beside the theme button.
 - Add tests (menu markup, saved choice, applied font stack) and regenerate the pictures (`npm run screenshots`).
+
+## Star history in the README (when there are stars)
+Add a "Star history" section at the very bottom of the README, after Licence, with the Star History chart image for `Product-Design-Lab/pdl-web-console` (star-history.com). Wait until the repo has some stars; check the image address when adding it. Note: viewers' browsers then request the image from star-history.com.
