@@ -1,13 +1,23 @@
-"use strict";
 /* What to tell the person when the browser cannot connect. Plain words, one next step each. */
 
 const MIN_CHROMIUM = 110;   // Chrome, Edge and Opera share the engine version; older ones lack parts of Web Bluetooth / Web Serial
 
-function chromiumVersion(ua) { const m = /\bChrome\/(\d+)/.exec(ua || ""); return m ? +m[1] : 0; }
+function chromiumVersion(ua?: string): number { const m = /\bChrome\/(\d+)/.exec(ua || ""); return m ? +m[1] : 0; }
+
+export const BROWSER_DOWNLOADS = [
+  { label: "Chrome", href: "https://www.google.com/chrome/" },
+  { label: "Edge", href: "https://www.microsoft.com/edge/download" },
+];
+
+/** Download links to show when this browser cannot do the job at all (not Chrome or Edge) or is too old. */
+function browserLinks(ua?: string): { label: string; href: string }[] {
+  const v = chromiumVersion(ua);
+  return !v || v < MIN_CHROMIUM ? BROWSER_DOWNLOADS : [];
+}
 
 /** Notes shown on the connect screen. nav: navigator-like { bluetooth, serial }, env: { ua, platform, secure }. */
-function availabilityNotes(nav, env) {
-  const notes = [];
+function availabilityNotes(nav: { bluetooth?: unknown; serial?: unknown }, env: { ua?: string; platform?: string; secure?: boolean }): string[] {
+  const notes: string[] = [];
   const v = chromiumVersion(env.ua);
   if (!v) notes.push("This browser can't connect to devices. Open this page in Chrome or Edge.");
   else if (v < MIN_CHROMIUM) notes.push("This browser is out of date (version " + v + "). Update Chrome or Edge to version " + MIN_CHROMIUM + " or newer, then reload.");
@@ -22,13 +32,14 @@ function availabilityNotes(nav, env) {
 }
 
 /** Turn an error from the browser into { text, quiet }. quiet = the person cancelled: say nothing. */
-function describeError(err, kind) {
-  const name = (err && err.name) || "", msg = (err && err.message) || String(err);
+function describeError(err: unknown, kind: "ble" | "serial"): { text: string; quiet?: boolean } {
+  const e = err as { name?: string; message?: string } | null;
+  const name = (e && e.name) || "", msg = (e && e.message) || String(err);
   if (/cancel|no port selected|no device selected/i.test(msg)) return { quiet: true, text: "" };
   if (name === "SecurityError") return { text: "The browser blocked access. Open this page from a file, from https:// or from http://localhost." };
   if (kind === "ble") {
     if (/adapter/i.test(msg)) return { text: "Bluetooth is switched off or missing on this computer. Switch it on and try again." };
-    if (name === "NotFoundError" && /service/i.test(msg)) return { text: "This device has no Nordic UART service, so there is no console to open. Pick a different device." };
+    if (name === "NotFoundError" && /service/i.test(msg)) return { text: "This device does not offer a console over Bluetooth, so there is nothing to open. Pick a different device." };
     if (name === "NetworkError" || /GATT/i.test(msg)) return { text: "Could not connect. Switch the device on, move it closer, and make sure no other app or computer is connected to it." };
   } else {
     if (name === "NetworkError" || name === "InvalidStateError" || /failed to open|already open/i.test(msg)) return { text: "The port could not be opened. It may be in use: close any other program using it (a serial monitor, another tab), then try again." };
@@ -37,4 +48,8 @@ function describeError(err, kind) {
   return { text: "Could not connect: " + msg };
 }
 
-if (typeof module !== "undefined") module.exports = { availabilityNotes, describeError, chromiumVersion, MIN_CHROMIUM };
+/** The step where a device that needs pairing makes the connection stall: the first write to it asks for an encrypted link. */
+const NOTIFY_STEP = "Turning on notifications";
+const PAIRING_TEXT = "The device did not answer while the console was being opened. This usually means it needs to be paired first: watch for a pairing request from your computer's Bluetooth (a notification or a small window) and enter the passkey for the device within about 25 seconds. If you never saw a request, remove the device in your computer's Bluetooth settings and connect again.";
+
+export { NOTIFY_STEP, PAIRING_TEXT, browserLinks, availabilityNotes, describeError, chromiumVersion, MIN_CHROMIUM };

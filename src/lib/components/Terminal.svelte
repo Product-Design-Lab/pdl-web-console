@@ -1,0 +1,40 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import { Terminal } from "@xterm/xterm";
+  import { FitAddon } from "@xterm/addon-fit";
+  import "@xterm/xterm/css/xterm.css";
+
+  let { theme, ondata, onresize }: { theme: Record<string, string>; ondata: (d: string) => void; onresize: (s: { cols: number; rows: number }) => void } = $props();
+  let el: HTMLDivElement;
+  let term: Terminal;
+  const fitAddon = new FitAddon();
+
+  let fixed = $state(false);   // replay: the recording's own size, scrolling if it is bigger than the window
+
+  export function write(data: Uint8Array | string) { term.write(data); }
+  /** Show a recording at its own size (cols x rows), or null to follow the window again. */
+  export function setSize(s: { cols: number; rows: number } | null) {
+    if (s) { fixed = true; term.resize(s.cols, s.rows); }
+    else { fixed = false; fit(); }
+  }
+  export function reset() { term.reset(); }
+  export function focus() { term.focus(); }
+  export function fit() { if (fixed) return; try { fitAddon.fit(); } catch (_) {} }
+  export function size() { return { cols: term.cols, rows: term.rows }; }
+
+  onMount(() => {
+    term = new Terminal({ fontFamily: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace', fontSize: 14, cursorBlink: true, scrollback: 10000, theme });
+    term.loadAddon(fitAddon);
+    term.open(el);
+    term.onData(d => ondata(d));
+    term.onResize(s => onresize(s));
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    fit();
+    return () => { ro.disconnect(); term.dispose(); };
+  });
+
+  $effect(() => { if (term) term.options.theme = theme; });
+</script>
+
+<div id="term" class={{ fixed }} bind:this={el} aria-label="Console output and input"></div>

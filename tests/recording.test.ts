@@ -1,6 +1,7 @@
-const test = require("node:test"), assert = require("node:assert");
-const { stripToText, createRecorder } = require("../src/recording.js");
-const bytes = s => new TextEncoder().encode(s);
+import test from "node:test";
+import assert from "node:assert";
+import { stripToText, createRecorder } from "../src/lib/recording.ts";
+const bytes = (s: string) => new TextEncoder().encode(s);
 
 test("text export removes colours and cursor codes", () => {
   assert.equal(stripToText("\x1b[31mred\x1b[0m ok\r\n\x1b[2J\x1b[Hnext\r\n"), "red ok\nnext\n");
@@ -19,7 +20,7 @@ test("cast: header, then one event per line with seconds, kind and data", () => 
   let t = 1000; const r = createRecorder(() => t);
   r.start({ title: "T", width: 100, height: 30, timestamp: 5 });
   t = 1250; r.out(bytes("hi\r\n")); t = 2000; r.input("ls\r"); r.resize(120, 40); r.marker("reconnected");
-  const lines = r.toCast().trim().split("\n").map(JSON.parse);
+  const lines = r.toCast().trim().split("\n").map(l => JSON.parse(l));
   assert.deepEqual(lines[0], { version: 2, width: 100, height: 30, timestamp: 5, title: "T", env: { TERM: "xterm-256color" } });
   assert.deepEqual(lines.slice(1), [[0.25, "o", "hi\r\n"], [1, "i", "ls\r"], [1, "r", "120x40"], [1, "m", "reconnected"]]);
 });

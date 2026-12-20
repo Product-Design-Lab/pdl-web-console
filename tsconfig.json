@@ -1,0 +1,25 @@
+{
+  "extends": "$app/tsconfig",
+  "compilerOptions": {
+    "allowImportingTsExtensions": true,
+    "types": [
+      "$app/types",
+      "node",
+      "web-bluetooth",
+      "w3c-web-serial"
+    ]
+  },
+  "include": [
+    "src",
+    "tests",
+    "*.ts"
+  ],
+  "exclude": [
+    "src/service-worker"
+  ],
+  "contentMappers": [
+    {
+      "package": "@sveltejs/ts-content-mapper"
+    }
+  ]
+}

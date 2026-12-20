@@ -1,6 +1,7 @@
-const test = require("node:test"), assert = require("node:assert");
-const { availabilityNotes, describeError } = require("../src/help.js");
-const chrome = v => "Mozilla/5.0 (X11; Linux x86_64) Chrome/" + v + " Safari/537.36";
+import test from "node:test";
+import assert from "node:assert";
+import { availabilityNotes, describeError } from "../src/lib/help.ts";
+const chrome = (v: string | number) => "Mozilla/5.0 (X11; Linux x86_64) Chrome/" + v + " Safari/537.36";
 
 test("a good Chrome with both APIs has no notes", () => {
   assert.deepEqual(availabilityNotes({ bluetooth: {}, serial: {} }, { ua: chrome(130), platform: "Linux x86_64", secure: true }), []);
@@ -19,12 +20,23 @@ test("cancelling a picker is quiet", () => {
   assert.equal(describeError({ name: "NotFoundError", message: "User cancelled the requestDevice() chooser." }, "ble").quiet, true);
   assert.equal(describeError({ name: "NotFoundError", message: "No port selected by the user." }, "serial").quiet, true);
 });
-test("a device without Nordic UART says so", () => {
-  assert.match(describeError({ name: "NotFoundError", message: "No Services matching UUID 6e40 found in Device." }, "ble").text, /no Nordic UART/);
+test("a device without a console service says so", () => {
+  assert.match(describeError({ name: "NotFoundError", message: "No Services matching UUID 6e40 found in Device." }, "ble").text, /does not offer a console/);
 });
 test("Bluetooth switched off says so", () => {
   assert.match(describeError({ name: "NotFoundError", message: "Bluetooth adapter not available." }, "ble").text, /switched off/);
 });
 test("a busy serial port says what to close", () => {
   assert.match(describeError({ name: "NetworkError", message: "Failed to open serial port." }, "serial").text, /in use/);
+});
+
+test("an unsupported or old browser gets the Chrome and Edge download pages", async () => {
+  const { browserLinks } = await import("../src/lib/help.ts");
+  const firefox = "Mozilla/5.0 (X11; Linux x86_64; rv:130.0) Gecko/20100101 Firefox/130.0";
+  const links = browserLinks(firefox);
+  assert.deepEqual(links.map(l => l.label), ["Chrome", "Edge"]);
+  assert.ok(links.every(l => l.href.startsWith("https://")));
+  assert.equal(browserLinks("Mozilla/5.0 Chrome/90.0 Safari/537.36").length, 2);   // too old
+  assert.equal(browserLinks("Mozilla/5.0 Chrome/126.0 Safari/537.36").length, 0);  // fine
+  assert.equal(browserLinks(undefined).length, 2);
 });
