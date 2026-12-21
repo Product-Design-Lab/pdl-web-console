@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# A fake bluetoothctl for tests/pair-script.test.ts: it plays BlueZ for pair-linux.sh, one scenario at a time.
+#   FAKE_SCENARIO  what the device and the computer do (see the case below)
+#   FAKE_STATE     a folder for what has happened so far (removed, paired, disconnected...) and log, every line it was sent
+# Devices: AA:BB:CC:DD:EE:01 "Test device" (the one paired), AA:BB:CC:DD:EE:02 "Other device", AA:BB:CC:DD:EE:03 (no name).
+# It answers the questions pair-linux.sh asks without a terminal (show, info, devices, remove, power) and, when started
+# with no command, acts as the interactive bluetoothctl that pair-linux.sh keeps open.
+DEV=AA:BB:CC:DD:EE:01 OTHER=AA:BB:CC:DD:EE:02 UNNAMED=AA:BB:CC:DD:EE:03
+S=${FAKE_SCENARIO:-found} D=${FAKE_STATE:?FAKE_STATE is not set}
+has() { [ -e "$D/$1" ]; }
+mark() { : >"$D/$1"; }
+paired() { has paired || { [ "$S" = paired ] && ! has removed; }; }
+connected() {   # the browser holds a link to it, or (scenario connected) it is linked and so no longer advertises
+  case $S in busy-link|connected) ! has disconnected ;; *) false ;; esac
+}
+
+case "${1:-}" in
+  show)
+    [ "$S" = no-adapter ] && { echo "No default controller available"; exit 1; }
+    printf 'Controller 00:11:22:33:44:55 (public)\n\tName: test\n\tPowered: %s\n' "$( [ "$S" = powered-off ] && ! has powered && echo no || echo yes)"; exit 0 ;;
+  power) mark powered; echo "Changing power on succeeded"; exit 0 ;;
+  info)
+    case $2 in
+      "$DEV") printf 'Device %s (random)\n\tName: Test device\n\tAlias: Test device\n\tPaired: %s\n\tBonded: %s\n\tTrusted: no\n\tConnected: %s\n' \
+                "$2" "$(paired && echo yes || echo no)" "$(paired && echo yes || echo no)" "$(connected && echo yes || echo no)" ;;
+      "$OTHER") printf 'Device %s (random)\n\tName: Other device\n\tPaired: no\n\tConnected: no\n' "$2" ;;
+      *) echo "Device $2 not available"; exit 1 ;;
+    esac; exit 0 ;;
+  devices)
+    case $S in cached|connected) printf 'Device %s Test device\n' "$DEV" ;; esac
+    printf 'Device %s %s\n' "$UNNAMED" "${UNNAMED//:/-}"; exit 0 ;;
+  remove) mark removed; rm -f "$D/paired"; echo "Device has been removed"; exit 0 ;;
+esac
+
+# ---- interactive: what pair-linux.sh keeps open ----
+P=$'\e[0;94m[bluetooth]\e[0m# '
+out() { printf '\r%s\n%s' "$1" "$P"; }
+ask_passkey() {   # the agent's question; bluetoothctl prints it again after every other line until it is answered
+  [ "$S" = no-request-line ] || printf '\rRequest passkey\n'
+  printf '[agent] Enter passkey (number in 0-999999): '
+  : >"$D/asking"
+  ( for i in 1 2 3; do sleep 0.25; [ -e "$D/asking" ] || exit 0
+      printf '\r[\e[0;93mCHG\e[0m] Device %s RSSI: -6%s\n[agent] Enter passkey (number in 0-999999): ' "$OTHER" "$i"; done ) &
+}
+pairing_ok() { mark paired; rm -f "$D/asking"; out "[CHG] Device $DEV Bonded: yes"; out "[CHG] Device $DEV Paired: yes"; out "Pairing successful"; }
+
+out "Agent registered"
+( sleep 0.3
+  case $S in
+    cached) for i in 1 2 3 4; do out "[CHG] Device $DEV RSSI: -5$i"; sleep 0.2; done ;;   # BlueZ knew it already: no [NEW]
+    connected|not-found|no-adapter) ;;                                                   # linked or absent: it does not advertise
+    *) out "[$(printf '\e[0;92mNEW\e[0m')] Device $UNNAMED ${UNNAMED//:/-}"; sleep 0.2
+       out "[NEW] Device $OTHER Other device"; sleep 0.2
+       out "[NEW] Device $DEV Test device" ;;
+  esac
+  # a device whose old pairing was removed is found again by the scan
+  for i in $(seq 1 60); do sleep 0.2; if [ -e "$D/removed" ] && [ ! -e "$D/refound" ]; then : >"$D/refound"; out "[DEL] Device $DEV Test device"; sleep 0.3; out "[NEW] Device $DEV Test device"; fi; done
+) &
+
+while IFS= read -r cmd; do
+  printf '[%s]\n' "$cmd" >>"$D/log"
+  case $cmd in
+    quit|exit) echo "(quit)" >>"$D/log"; exit 0 ;;
+    "") rm -f "$D/asking" ;;                                     # an empty answer declines an open question
+    agent\ off) out "Agent unregistered" ;;
+    "pair $DEV")
+      printf 'Attempting to pair with %s\n' "$DEV"
+      case $S in
+        busy-pair) if ! has cancelled; then out "Failed to pair: org.bluez.Error.InProgress"; continue; fi; ask_passkey ;;
+        never) ;;                                                 # the device never answers
+        confirm) printf '\rRequest confirmation\n[agent] Confirm passkey 123456 (yes/no): ' ;;
+        display) out "[agent] Passkey: 123456"; ( sleep 0.6; pairing_ok ) & ;;
+        busy-link) if ! has disconnected; then out "Failed to pair: org.bluez.Error.InProgress"; continue; fi; ask_passkey ;;
+        *) ask_passkey ;;
+      esac ;;
+    "cancel-pairing "*) mark cancelled; out "Cancel pairing successful" ;;
+    "disconnect "*) mark disconnected; out "Attempting to disconnect from ${cmd#disconnect }"; out "Successful disconnected" ;;
+    "trust "*) out "[CHG] Device ${cmd#trust } Trusted: yes"; out "Changing ${cmd#trust } trust succeeded" ;;
+    yes) [ "$S" = confirm ] && pairing_ok ;;
+    no) [ "$S" = confirm ] && out "Failed to pair: org.bluez.Error.AuthenticationRejected" ;;
+    [0-9]*)
+      rm -f "$D/asking"; sleep 0.2
+      if [ "$cmd" = 123456 ]; then
+        if [ "$S" = paired-quietly ]; then mark paired; printf '\n%s' "$P"   # BlueZ paired it, but this bluetoothctl says nothing
+        else pairing_ok; fi
+      else out "Failed to pair: org.bluez.Error.AuthenticationFailed"; fi ;;
+    *) out "$cmd" ;;
+  esac
+done

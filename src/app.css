@@ -166,6 +166,8 @@ main { flex: 1; min-height: 0; min-width: 0; overflow: hidden; position: relativ
 .card p { margin: 0; color: var(--label-2); }
 .help { padding: 12px; border-radius: var(--radius-sm); background: var(--banner-bg); color: var(--banner-text); display: grid; gap: 8px; }
 .help p { color: inherit; }
+.help.closable { grid-template-columns: 1fr auto; align-items: start; padding-right: 4px; }
+.help.closable .btn { color: inherit; padding: 0; margin: -10px -4px -10px 0; }   /* a full touch target that does not make the banner taller */
 
 .keys { display: flex; gap: 4px; padding: 8px; overflow-x: auto; background: var(--bg-2); border-top: .5px solid var(--separator); }
 .key { flex: 1 1 0; min-width: var(--hit); min-height: var(--hit); padding: 0 4px; border: 0; border-radius: var(--radius-sm); background: var(--fill-2); color: var(--label); font: 500 .9375rem/1 var(--font-console); font-variant-ligatures: none; cursor: pointer; }
@@ -186,7 +188,7 @@ main { flex: 1; min-height: 0; min-width: 0; overflow: hidden; position: relativ
 .replay .speed select { min-height: 32px; font: inherit; font-variant-numeric: tabular-nums; color: var(--label); background: var(--fill-2); border: 0; border-radius: var(--radius-sm); padding: 0 8px; }
 .replay .marker { flex: none; max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 8px; border-radius: var(--radius-pill); background: var(--banner-bg); color: var(--banner-text); font-size: .75rem; }
 @media (max-width: 700px) { .replay { flex-wrap: wrap; } .replay .scrub { order: 5; flex-basis: 100%; } }
-.replay-pick { display: grid; }
+.replay-pick { display: grid; margin-top: 4px; padding-top: 12px; border-top: .5px solid var(--separator); }
 .replay-pick .file { color: var(--label-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .replay-pick:has(input:focus-visible) label { outline: 3px solid var(--accent-fill); outline-offset: 2px; }
@@ -288,6 +290,13 @@ fieldset.choices { margin: 0; border: .5px solid var(--separator); min-width: 19
 .progress-text .phase { color: var(--label-2); }
 .elapsed { color: var(--label-2); font-variant-numeric: tabular-nums; flex: none; }
 .recovery { display: grid; gap: 8px; }
+/* a failed Bluetooth attempt: its own card; on Linux the pairing script, and the command that runs it with Copy */
+.ble-failure .choices { display: grid; gap: 8px; }
+.pair-script { display: grid; gap: 8px; }
+.command { display: flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 4px 0 12px; border-radius: var(--radius-md); background: var(--fill-2); }
+.command code { flex: 1; min-width: 0; overflow-wrap: break-word; font: .8125rem/18px var(--font-console); color: var(--label); user-select: all; }
+.command code .word { white-space: nowrap; }   /* the line breaks only between words, never inside the file name */
+.command .btn { flex: none; }
 .recovery h3 { margin: 0; font: 600 1.0625rem/22px var(--font); }
 .recovery .row { display: flex; flex-wrap: wrap; gap: 8px; }
 .recovery .row .btn { flex: 1 1 10rem; }

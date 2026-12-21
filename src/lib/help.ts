@@ -50,15 +50,27 @@ function describeError(err: unknown, kind: "ble" | "serial"): { text: string; qu
 
 /** The step where a device that needs pairing makes the connection stall: the first write to it asks for an encrypted link. */
 const NOTIFY_STEP = "Turning on notifications";
-const PAIRING_TEXT = "The device did not answer. It may need pairing: enter its passkey when your computer asks, within about 25 seconds. If nothing asked, remove the device in your computer's Bluetooth settings and connect again.";
-/** Linux desktops often show no passkey box at all, so the console points to the helper that asks for it. */
-const LINUX_PAIRING_NOTE = " On Linux, pair it once with scripts/pair-linux.mjs.";
+const PAIRING_ASK = "The device may need pairing. Enter its passkey when your computer asks.";
+const PAIRING_TEXT = PAIRING_ASK + " No prompt? Remove the device in Bluetooth settings and try again.";
+/** Linux desktops without a Bluetooth agent show no passkey box at all; pairing once outside the browser fixes it. The card then
+ *  offers the pairing script made for this device, which asks for the passkey itself. */
+const LINUX_PAIRING_TEXT = PAIRING_ASK + " No prompt? Run the pairing script:";
+/** A link that would not open (GATT, NetworkError) on Linux: an old pairing that the device still has and this computer
+ *  no longer has (or the other way round) looks just like this, so the pairing script is offered here too. */
+const LINUX_LINK_TEXT = "Could not connect. Switch the device on and move it closer. Still failing? Run the pairing script:";
+function linkFailed(err: unknown): boolean {
+  const e = err as { name?: string; message?: string } | null;
+  return (e?.name === "NetworkError" || /GATT/i.test(e?.message ?? String(err))) && !/adapter/i.test(e?.message ?? "");
+}
+/** The command the failure card shows (and copies) under the download: bash runs a download, which browsers never save as executable. */
+const PAIRING_COMMAND = "bash ~/Downloads/pair-linux.sh";
+const isDesktopLinux = (userAgent: string) => /Linux/.test(userAgent) && !/Android|CrOS/.test(userAgent);
 /** Pairing is the usual reason this step fails, and it fails either at once (no pairing agent on the computer) or after
  *  PAIRING_SECONDS (nobody answered), so any failure here, not only a long wait, gets the pairing words. */
 const PAIRING_SECONDS = 30;
 function failedWhilePairing(lastStep: string | undefined): boolean { return !!lastStep && lastStep.startsWith(NOTIFY_STEP); }
 function pairingText(userAgent: string): string {
-  return PAIRING_TEXT + (/Linux/.test(userAgent) && !/Android|CrOS/.test(userAgent) ? LINUX_PAIRING_NOTE : "");
+  return isDesktopLinux(userAgent) ? LINUX_PAIRING_TEXT : PAIRING_TEXT;
 }
 
-export { NOTIFY_STEP, PAIRING_SECONDS, PAIRING_TEXT, failedWhilePairing, pairingText, browserLinks, availabilityNotes, describeError, chromiumVersion, MIN_CHROMIUM };
+export { LINUX_LINK_TEXT, linkFailed, NOTIFY_STEP, PAIRING_SECONDS, PAIRING_TEXT, failedWhilePairing, pairingText, isDesktopLinux, PAIRING_COMMAND, browserLinks, availabilityNotes, describeError, chromiumVersion, MIN_CHROMIUM };

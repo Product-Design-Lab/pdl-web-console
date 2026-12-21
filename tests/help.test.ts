@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert";
-import { NOTIFY_STEP, availabilityNotes, describeError, failedWhilePairing, pairingText } from "../src/lib/help.ts";
+import { NOTIFY_STEP, availabilityNotes, describeError, failedWhilePairing, pairingText, isDesktopLinux, PAIRING_COMMAND, linkFailed, LINUX_LINK_TEXT } from "../src/lib/help.ts";
 const chrome = (v: string | number) => "Mozilla/5.0 (X11; Linux x86_64) Chrome/" + v + " Safari/537.36";
 
 test("a good Chrome with both APIs has no notes", () => {
@@ -46,7 +46,18 @@ test("any failure while turning on notifications is a pairing problem, at once o
   assert.equal(failedWhilePairing(undefined), false);
 });
 test("the pairing words say what to do, and Linux gets the helper", () => {
-  assert.match(pairingText("Mozilla/5.0 (X11; Linux x86_64) Chrome/130"), /pair-linux/);
+  assert.match(pairingText("Mozilla/5.0 (X11; Linux x86_64) Chrome/130"), /pairing script/);
   assert.doesNotMatch(pairingText("Mozilla/5.0 (Windows NT 10.0) Chrome/130"), /Linux/);
-  assert.doesNotMatch(pairingText("Mozilla/5.0 (Linux; Android 14) Chrome/130"), /pair-linux/);
+  assert.doesNotMatch(pairingText("Mozilla/5.0 (Linux; Android 14) Chrome/130"), /pairing script/);
+  assert.equal(isDesktopLinux("Mozilla/5.0 (X11; Linux x86_64) Chrome/130"), true);
+  assert.equal(isDesktopLinux("Mozilla/5.0 (X11; CrOS x86_64) Chrome/130"), false);
+  assert.equal(PAIRING_COMMAND, "bash ~/Downloads/pair-linux.sh");   // bash, so the download needs no chmod
+  assert.equal(pairingText("Mozilla/5.0 (X11; Linux x86_64) Chrome/130").match(/No prompt\?/g)?.length, 1);   // the Linux words replace the general advice, not add to it
+});
+test("on Linux a link that will not open also offers the pairing script: an old pairing on one side looks like this", () => {
+  assert.equal(linkFailed({ name: "NetworkError", message: "Connection attempt failed." }), true);
+  assert.equal(linkFailed({ name: "NetworkError", message: "GATT Server is disconnected. Cannot retrieve services." }), true);
+  assert.equal(linkFailed({ name: "NotFoundError", message: "Bluetooth adapter not available." }), false);
+  assert.equal(linkFailed({ name: "NotFoundError", message: "User cancelled the requestDevice() chooser." }), false);
+  assert.match(LINUX_LINK_TEXT, /pairing script:$/);
 });

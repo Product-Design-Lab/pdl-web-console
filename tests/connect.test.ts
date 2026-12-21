@@ -28,8 +28,8 @@ test("phases follow the log", () => {
   assert.equal(phaseText("connected", "x"), "Connected");
 });
 test("failure recovery offers Try again first, then Choose another device", () => {
-  assert.equal(recoveryHeading("Probe 7"), "Couldn't Connect to Probe 7");
-  assert.equal(recoveryHeading(null), "Couldn't Connect over Bluetooth");
+  assert.equal(recoveryHeading("Probe 7"), "Couldn't connect to Probe 7");
+  assert.equal(recoveryHeading(null), "Couldn't connect over Bluetooth");
   assert.deepEqual(RECOVERY_ACTIONS, { primary: "Try again", secondary: "Choose another device" });
 });
 test("the live message does not depend on the timer and changes only with phase, help or outcome", () => {
@@ -41,7 +41,7 @@ test("the live message does not depend on the timer and changes only with phase,
   assert.match(liveMessage({ ...base, hint: waitHint(4.2, NOTIFY_STEP, "ble") }), /pair/);
   assert.equal(waitHint(4.2, NOTIFY_STEP, "ble"), waitHint(5.9, NOTIFY_STEP, "ble"));   // the same words for every tick between thresholds
   assert.equal(liveMessage({ ...base, phase: "connected" }), "");   // success is announced once, by the title bar
-  assert.equal(liveMessage({ ...base, busy: false, failure: { name: "Probe 7", text: "Could not connect." } }), "Couldn't Connect to Probe 7. Could not connect.");
+  assert.equal(liveMessage({ ...base, busy: false, failure: { name: "Probe 7", text: "Could not connect." } }), "Couldn't connect to Probe 7. Could not connect.");
   assert.equal(liveMessage({ ...base, busy: false }), "");
 });
 test("the elapsed text counts minutes and seconds", () => { assert.equal(elapsedText(7.9), "0:07"); assert.equal(elapsedText(75), "1:15"); assert.equal(elapsedText(-1), "0:00"); });
@@ -59,7 +59,10 @@ test("the progress view hides the timer from assistive technology and holds no l
 });
 test("cancelling the browser's chooser is quiet; focus returns to the starting control", () => {
   const card = readFileSync(new URL("../src/lib/components/ConnectCard.svelte", import.meta.url), "utf8");
-  assert.ok(card.includes('(retryButton ?? (attempt === "ble" ? bleButton ?? usbButton : usbButton))?.focus()'));   // after a failure the focus goes to Try Again
+  assert.ok(card.includes('(attempt === "ble" ? bleButton ?? usbButton : usbButton)?.focus()'));
+  const failed = readFileSync(new URL("../src/lib/components/BleFailure.svelte", import.meta.url), "utf8");
+  assert.ok(failed.includes("tick().then(() => retryButton?.focus())"));   // a failed Bluetooth attempt has its own card, and focus goes to Try again
+  assert.match(failed, /e\.key === "Escape"\) \{ e\.stopPropagation\(\); onback\(\); \}/);   // Escape goes back to the connect card
   assert.match(card, /e\.key === "Escape" && listOpen\) \{ listOpen = false; e\.stopPropagation\(\); bleButton\?\.focus\(\)/);
 });
 test("the unsupported-browser help and Chrome and Edge links remain", () => {
@@ -70,11 +73,11 @@ test("the unsupported-browser help and Chrome and Edge links remain", () => {
   assert.match(card, /\{#if downloads\.length\}/);
   assert.match(card, /Download a supported browser/);
 });
-test("the connect card has three buttons, Bluetooth, USB cable and Replay, and the Bluetooth list opens in the card", () => {
+test("the connect card has two connections, Bluetooth and USB cable, a recording apart below them, and the Bluetooth list opens in the card", () => {
   const card = readFileSync(new URL("../src/lib/components/ConnectCard.svelte", import.meta.url), "utf8");
-  assert.match(card, />Bluetooth<\/button>/);
-  assert.match(card, />USB cable<\/button>/);
-  assert.match(card, /for="replay-file">Replay<\/label>/);
+  assert.match(card, /<\/svg>Bluetooth<\/button>/);
+  assert.match(card, /<\/svg>USB cable<\/button>/);
+  assert.match(card, /class="btn btn--quiet" for="replay-file"><svg[^]*?<\/svg>Open a recording<\/label>/);
   assert.match(card, /<\/svg>Add a device<\/button>/);
   assert.doesNotMatch(card, /bleDialog|aria-labelledby="ble-title"|pick in list|Scan for/);
   const items = card.slice(card.indexOf('<ul class="devices"'), card.indexOf("</ul>"));
@@ -87,4 +90,13 @@ test("Cancel works at every moment: it is shown from the start, puts the screen 
   assert.ok(cancel.indexOf("setStatus(resumeTo ?? \"idle\")") < cancel.indexOf("await l.close()"), "the screen goes back before waiting for the browser");
   assert.match(page, /if \(id !== attemptId\) return;   \/\/ cancelled while the browser's list was open/);
   assert.match(page, /it connected after the person cancelled: drop it/);
+});
+test("the pairing hint while connecting can be closed, and the pairing card leaves Try again to the person, so it never competes with the pairing script", () => {
+  const progress = readFileSync(new URL("../src/lib/components/ConnectProgress.svelte", import.meta.url), "utf8");
+  assert.match(progress, /class="help closable"[^]*aria-label="Close"/);
+  const card = readFileSync(new URL("../src/lib/components/BleFailure.svelte", import.meta.url), "utf8");
+  assert.doesNotMatch(card, /onblur|onfocus/);   // leaving the window must not close the card: the command may still be copied
+  const page = readFileSync(new URL("../src/routes/+page.svelte", import.meta.url), "utf8");
+  assert.doesNotMatch(page, /probe\(/);
+  assert.match(page, /isDesktopLinux\(navigator\.userAgent\) && linkFailed\(e\)\) \{ fail\(LINUX_LINK_TEXT, kind, l\); if \(failure\) failure\.pairScript = true; \}/);   // the script also when the link will not open   // no checks of its own while the script pairs: the person presses Try again
 });

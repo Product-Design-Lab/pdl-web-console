@@ -2,7 +2,7 @@
 //   node scripts/site.mjs stamp    after a build: record a fingerprint of the sources the site was built from
 //   node scripts/site.mjs verify   check the site is complete and matches the current sources
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
 const root = new URL("..", import.meta.url).pathname;
@@ -20,6 +20,9 @@ function fingerprint() {
   return h.digest("hex");
 }
 const stampFile = join(site, ".build-info.json");
+/* the Linux pairing script: its source is in src/lib (the page builds it in for the download button; Vite will not let
+   page code import from static/), and it is also published on its own next to the page */
+const pairSource = join(root, "src", "lib", "pair-linux.sh"), pairPublished = join(site, "pair-linux.sh");
 
 function fail(msg) { console.error("site check failed: " + msg); process.exit(1); }
 
@@ -30,6 +33,7 @@ if (cmd === "stamp") {
   const html0 = readFileSync(join(site, "index.html"), "utf8");
   const last = html0.lastIndexOf("</body>");
   writeFileSync(join(site, "index.html"), html0.slice(0, last).replaceAll("</body>", "<\\/body>") + html0.slice(last));
+  writeFileSync(pairPublished, readFileSync(pairSource)); chmodSync(pairPublished, 0o755);
   writeFileSync(stampFile, JSON.stringify({ sources: fingerprint() }, null, 2) + "\n");
   console.log("site/ stamped");
 } else if (cmd === "verify") {
@@ -42,6 +46,7 @@ if (cmd === "stamp") {
   if (!/<script[\s>]/.test(html)) fail("index.html has no script");
   if (/(?:src|href)="\/(?!\/)/.test(html)) fail("index.html has a root-relative link, which breaks under a GitHub Pages base path");
   if (/(?:src|href)="https?:\/\/(?:localhost|127\.0\.0\.1)/.test(html)) fail("index.html points at a local server");
+  if (!existsSync(pairPublished) || !readFileSync(pairPublished).equals(readFileSync(pairSource))) fail("site/pair-linux.sh is missing or differs from src/lib/pair-linux.sh. Run npm run build");
   if (!existsSync(stampFile)) fail("site/.build-info.json is missing: run npm run build");
   if (JSON.parse(readFileSync(stampFile, "utf8")).sources !== fingerprint()) fail("site/ is out of date: the sources changed after the last build. Run npm run build");
   console.log("site/ is complete and matches the sources (" + (html.length / 1024).toFixed(0) + " KB)");

@@ -8,6 +8,7 @@
   import { THEMES, KEYS } from "#lib/themes";
   import ReplayBar from "#lib/components/ReplayBar.svelte";
   import UpdateCard from "#lib/components/UpdateCard.svelte";
+  import BleFailure from "#lib/components/BleFailure.svelte";
   import { readUpdate, forDevice, type UpdateImage } from "#lib/updatepkg";
   import { isBusy, takesFile, ProgressMeter, errorState, revertedState, type UpdateState } from "#lib/updatecard";
   import { SmpClient } from "#lib/smp";
@@ -15,7 +16,8 @@
   import { send as sendUpdate, awaitReturn, check as checkUpdate, RefusedError, NoRestartError, type UpdateHooks, type Progress, type Sent } from "#lib/update";
   import { parseCast, createReplay, formatTime } from "#lib/replay";
   import { barsFor, SIGNAL_MAX_AGE_S } from "#lib/signal";
-  import { failedWhilePairing, pairingText, browserLinks } from "#lib/help";
+  import { failedWhilePairing, pairingText, isDesktopLinux, browserLinks, linkFailed, LINUX_LINK_TEXT } from "#lib/help";
+  import pairTemplate from "../lib/pair-linux.sh?raw";
   import { statusView, SAVE_CHOICES, THEME_CHOICES, savedMessage, connectionDetails, deviceRows, formatBytes, type Status, type Transport } from "#lib/session";
   import { loadHistory, remember, forgetEntry, mergeKnown, type KnownEntry } from "#lib/history";
 
@@ -53,8 +55,8 @@
   let failed = $state(false);        // the last attempt failed: keep its log visible on the start screen
   let nowMs = $state(performance.now());
   let attemptName = $state<string | null>(null);                            // the device being connected, once known
-  let failure = $state<{ name: string | null; text: string } | null>(null);   // a Bluetooth attempt that failed: shown with Try Again
-  let retryLink: BleLink | null = null;
+  let failure = $state<{ name: string | null; text: string; pairScript?: boolean } | null>(null);   // a Bluetooth attempt that failed: shown with Try Again
+  let retryLink = $state.raw<BleLink | null>(null);
   let startedAt = $state(0), lastLineAt = $state(0);
   let ticker: ReturnType<typeof setInterval> | undefined;
   function logStart() { cancellable = true; log = []; failed = false; failure = null; attemptName = null; startedAt = lastLineAt = performance.now(); nowMs = startedAt; clearInterval(ticker); ticker = setInterval(() => { nowMs = performance.now(); }, 200); }
@@ -203,7 +205,9 @@
       link = null; failed = true;
       const step = log[log.length - 1];
       logLine("Failed: " + (e instanceof Error ? e.message : String(e)));
-      if (kind === "ble" && failedWhilePairing(step?.text)) fail(pairingText(navigator.userAgent), kind, l); else report(e, kind, l);   // failing here, at once or after a wait, is almost always pairing
+      if (kind === "ble" && failedWhilePairing(step?.text)) { fail(pairingText(navigator.userAgent), kind, l); if (failure && isDesktopLinux(navigator.userAgent)) failure.pairScript = true; }   // failing here, at once or after a wait, is almost always pairing
+      else if (kind === "ble" && showConnect && isDesktopLinux(navigator.userAgent) && linkFailed(e)) { fail(LINUX_LINK_TEXT, kind, l); if (failure) failure.pairScript = true; }   // on Linux a stale pairing looks like this: offer the script here too
+      else report(e, kind, l);
     }
   }
 
@@ -216,6 +220,9 @@
     if (kind === "ble") { failure = { name: l?.name ?? null, text }; retryLink = l instanceof BleLink ? l : null; }
     else note(text);
   }
+  /* Back from the failure card to the connect buttons; focus goes to Bluetooth */
+  let focusBluetooth = $state(false);
+  function backFromFailure() { failure = null; failed = false; focusBluetooth = true; loadKnown(); tick().then(() => (focusBluetooth = false)); }
   function retry() { if (retryLink) begin("ble", { device: retryLink }); else begin("ble"); }
 
   async function forget(e: KnownEntry) { await granted.get(e.id)?.forget(); forgetEntry(localStorage, e.id); await loadKnown(); }
@@ -333,6 +340,8 @@
     const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob([text], { type })), download: name });
     document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
+  /* the Linux pairing script, the same for every device: it lists the named devices it finds and asks for the passkey itself */
+  function downloadPairScript() { download("pair-linux.sh", pairTemplate, "text/x-shellscript"); }
   const stamp = () => new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
   /* the size of each file, worked out when the menu opens (a long session can be large) */
   const saveSizes = $derived.by((): Record<string, string> => {
@@ -520,7 +529,11 @@
 <main>
   <Terminal bind:this={term} theme={THEMES[scheme]} ondata={send} onresize={onResize} inactive={showConnect} dimmed={status === "lost"} />
   {#if showConnect}
-    <ConnectCard {downloads} {log} {failed} {failure} name={attemptName} {nowMs} {startedAt} {lastLineAt} onretry={retry} attempt={attempt} cancellable={cancellable} busy={status === "connecting"} oncancel={cancel} {canBle} {canSerial} {help} bind:serial bind:replayFile onreplay={startReplay} known={known.map(k => ({ name: k.name, direct: k.direct, serial: k.serial, at: k.at }))} onknown={i => begin("ble", granted.get(known[i].id) ? { device: granted.get(known[i].id) } : { named: known[i].name })} onforget={i => forget(known[i])} onble={() => begin("ble")} onrefresh={loadKnown} onserial={() => begin("serial")} />
+    {#if failure && status !== "connecting"}
+      <BleFailure {failure} {log} onretry={retry} onchoose={() => begin("ble")} onback={backFromFailure} onpairscript={downloadPairScript} />
+    {:else}
+      <ConnectCard {downloads} {log} {failed} name={attemptName} {nowMs} {startedAt} {lastLineAt} attempt={attempt} cancellable={cancellable} busy={status === "connecting"} oncancel={cancel} {canBle} {canSerial} {help} bind:serial bind:replayFile onreplay={startReplay} {focusBluetooth} known={known.map(k => ({ name: k.name, direct: k.direct, serial: k.serial, at: k.at }))} onknown={i => begin("ble", granted.get(known[i].id) ? { device: granted.get(known[i].id) } : { named: known[i].name })} onforget={i => forget(known[i])} onble={() => begin("ble")} onrefresh={loadKnown} onserial={() => begin("serial")} />
+    {/if}
   {/if}
   {#if fileOver}
     <div class="drop-layer" aria-hidden="true"><div>Drop to update firmware<span>An update package (.zip) or image (.bin)</span></div></div>

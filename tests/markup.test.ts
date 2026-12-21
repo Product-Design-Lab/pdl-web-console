@@ -2,7 +2,7 @@
  * regression in the structure (not the look) fails the build. The behaviour itself was checked in a browser. */
 import test from "node:test";
 import assert from "node:assert";
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, readdirSync } from "node:fs";
 
 const page = readFileSync(new URL("../src/routes/+page.svelte", import.meta.url), "utf8");
 const terminal = readFileSync(new URL("../src/lib/components/Terminal.svelte", import.meta.url), "utf8");
@@ -100,4 +100,15 @@ test("a lost link greys out the terminal (faded, no colour, no cursor) so the ol
   assert.match(page, /dimmed=\{status === "lost"\}/);
   assert.match(css, /#term\.dimmed \.xterm-screen \{ opacity: \.45; filter: grayscale\(1\); \}/);
   assert.match(css, /#term\.dimmed \.xterm-cursor-layer/);
+});
+
+/* Every source file of the page, for checks on how they import each other. */
+const sourceFiles = (dir: URL): URL[] => readdirSync(dir, { withFileTypes: true }).flatMap(e =>
+  e.isDirectory() ? sourceFiles(new URL(e.name + "/", dir)) : /\.(ts|svelte|js)$/.test(e.name) ? [new URL(e.name, dir)] : []);
+test("no page code imports from static/: the dev server refuses it, though the build allows it", () => {
+  for (const f of sourceFiles(new URL("../src/", import.meta.url))) {
+    const imports = [...readFileSync(f, "utf8").matchAll(/(?:import|from)\s*\(?\s*["']([^"']+)["']/g)].map(m => m[1]);
+    for (const spec of imports) assert.doesNotMatch(spec, /(^|\/)static\//, f.pathname + " imports " + spec);
+  }
+  assert.match(page, /import pairTemplate from "\.\.\/lib\/pair-linux\.sh\?raw";/);   // the pairing script's one source is src/lib
 });

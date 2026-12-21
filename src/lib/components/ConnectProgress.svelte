@@ -8,6 +8,9 @@
     log: { at: number; text: string }[]; nowMs: number; startedAt: number; lastLineAt: number; phase: Phase; name: string | null;
     hint: string; cancellable: boolean; oncancel: () => void;
   } = $props();
+  /* the hint can be closed; it stays closed for this attempt until a different hint comes */
+  let closed = $state("");
+  const hintKey = $derived(startedAt + " " + hint);
 </script>
 
 <div class="progress">
@@ -19,7 +22,9 @@
     </div>
     <span class="elapsed" aria-hidden="true">{elapsedText((nowMs - startedAt) / 1000)}</span>
   </div>
-  {#if hint}<p class="help">{hint}</p>{/if}
+  {#if hint && closed !== hintKey}
+    <div class="help closable"><p>{hint}</p><button class="btn btn--quiet icon" type="button" aria-label="Close" title="Close" onclick={() => (closed = hintKey)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  {/if}
   {#if cancellable}<button class="btn btn--tinted" type="button" onclick={oncancel}>Cancel</button>{/if}
   <ConnectLog {log} {nowMs} {lastLineAt} live />
 </div>

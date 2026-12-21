@@ -4,15 +4,15 @@
   import type { SerialOptions } from "#lib/links";
   import ConnectProgress from "./ConnectProgress.svelte";
   import ConnectLog from "./ConnectLog.svelte";
-  import { bluetoothClick, phaseOf, waitHint, liveMessage, recoveryHeading, RECOVERY_ACTIONS } from "#lib/connect";
-  let { downloads, log, failed, failure, name, nowMs, startedAt, lastLineAt, attempt, cancellable, busy, oncancel, canBle, canSerial, help, serial = $bindable(), onble, onretry, onrefresh, onserial, known, onknown, onforget, replayFile = $bindable(), onreplay }: {
+  import { bluetoothClick, phaseOf, waitHint, liveMessage } from "#lib/connect";
+  let { downloads, log, failed, name, nowMs, startedAt, lastLineAt, attempt, cancellable, busy, oncancel, canBle, canSerial, help, serial = $bindable(), onble, onrefresh, onserial, known, onknown, onforget, replayFile = $bindable(), onreplay, focusBluetooth = false }: {
     downloads: { label: string; href: string }[]; log: { at: number; text: string }[]; failed: boolean;
-    failure: { name: string | null; text: string } | null; name: string | null; nowMs: number; startedAt: number; lastLineAt: number;
+    name: string | null; nowMs: number; startedAt: number; lastLineAt: number;
     attempt: "ble" | "serial"; cancellable: boolean; busy: boolean; oncancel: () => void; canBle: boolean; canSerial: boolean; help: string[];
-    serial: SerialOptions; onble: () => void; onretry: () => void; onrefresh: () => void; known: { name: string; direct: boolean; serial?: string; at: number }[];
-    onknown: (i: number) => void; onforget: (i: number) => void; onserial: () => void; replayFile: File | null; onreplay: () => void;
+    serial: SerialOptions; onble: () => void; onrefresh: () => void; known: { name: string; direct: boolean; serial?: string; at: number }[];
+    onknown: (i: number) => void; onforget: (i: number) => void; onserial: () => void; replayFile: File | null; onreplay: () => void; focusBluetooth?: boolean;
   } = $props();
-  let dialog: HTMLDialogElement, listOpen = $state(false), bleButton = $state<HTMLButtonElement>(), usbButton = $state<HTMLButtonElement>(), retryButton = $state<HTMLButtonElement>();
+  let dialog: HTMLDialogElement, listOpen = $state(false), bleButton = $state<HTMLButtonElement>(), usbButton = $state<HTMLButtonElement>();
 
   /* Bluetooth: with nothing remembered, the click goes straight to Chrome's own chooser. That has to happen inside the
    * click itself (Web Bluetooth needs a user gesture), so nothing is awaited first. With remembered devices the click
@@ -34,13 +34,16 @@
     if (busy) { wasBusy = true; return; }
     if (!wasBusy) return;
     wasBusy = false;
-    tick().then(() => (retryButton ?? (attempt === "ble" ? bleButton ?? usbButton : usbButton))?.focus());
+    tick().then(() => (attempt === "ble" ? bleButton ?? usbButton : usbButton)?.focus());
   });
+
+  /* back from a failed Bluetooth attempt (its own card): focus returns to Bluetooth */
+  $effect(() => { if (focusBluetooth) tick().then(() => (bleButton ?? usbButton)?.focus()); });
 
   const lastLine = $derived(log.length ? log[log.length - 1].text : "");
   const phase = $derived(phaseOf(lastLine));
   const hint = $derived(waitHint(Math.max(0, (nowMs - lastLineAt) / 1000), lastLine, attempt));
-  const live = $derived(liveMessage({ busy, phase, name, hint, failure }));
+  const live = $derived(liveMessage({ busy, phase, name, hint, failure: null }));   // a failed Bluetooth attempt has its own card
 </script>
 
 <svelte:window onkeydown={closeList} />
@@ -53,18 +56,9 @@
     {#if busy}
       <ConnectProgress {log} {nowMs} {startedAt} {lastLineAt} {phase} {name} {hint} {cancellable} {oncancel} />
     {:else}
-      {#if failure}
-        <div class="recovery">
-          <h3>{recoveryHeading(failure.name)}</h3>
-          <p>{failure.text}</p>
-          <div class="row">
-            <button class="btn btn--prominent" type="button" bind:this={retryButton} onclick={onretry}>{RECOVERY_ACTIONS.primary}</button>
-            <button class="btn btn--tinted" type="button" onclick={onble}>{RECOVERY_ACTIONS.secondary}</button>
-          </div>
-        </div>
-      {:else if canBle}
+      {#if canBle}
         <div class="ble">
-          <button class="btn btn--prominent" type="button" bind:this={bleButton} aria-expanded={known.length ? listOpen : undefined} aria-controls="ble-list" onclick={startBluetooth}>Bluetooth</button>
+          <button class="btn btn--prominent" type="button" bind:this={bleButton} aria-expanded={known.length ? listOpen : undefined} aria-controls="ble-list" onclick={startBluetooth}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10-5 5V2l5 5L7 17"/></svg>Bluetooth</button>
           {#if listOpen && known.length}
             <ul class="devices" id="ble-list">
               {#each known as d, i}
@@ -78,13 +72,14 @@
           {/if}
         </div>
       {/if}
-      <button class="btn btn--tinted" type="button" bind:this={usbButton} disabled={!canSerial} onclick={() => dialog.showModal()}>USB cable</button>
+      <button class="btn btn--tinted" type="button" bind:this={usbButton} disabled={!canSerial} onclick={() => dialog.showModal()}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4M9.5 6.5L12 4l2.5 2.5M12 16l-5-3V10M12 14l5-3V8"/><circle cx="12" cy="20" r="1.5"/><circle cx="7" cy="9" r="1.5"/><path d="M16 6.5h2v2h-2z"/></svg>USB cable</button>
     {/if}
     {#if !busy}
+    <!-- not a connection: a recording plays back without a device, so it sits apart, below a line -->
     <div class="replay-pick">
       <input id="replay-file" class="visually-hidden" type="file" accept=".cast,application/x-asciicast"
         onchange={async e => { const f = e.currentTarget.files?.[0] ?? null; e.currentTarget.value = ""; if (!f) return; replayFile = f; await tick(); onreplay(); }} />
-      <label class="btn btn--tinted" for="replay-file">Replay</label>
+      <label class="btn btn--quiet" for="replay-file"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>Open a recording</label>
     </div>
     {/if}
     {#if help.length}

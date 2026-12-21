@@ -1,23 +1,28 @@
 ---
 name: interface-rules
-description: The owner's interface decisions for the web console and the accessibility rules that came with them. Use before changing the connect card, title bar, menus, terminal, fonts or any visible text, so a settled decision is not reopened.
+description: The owner's interface decisions for the web console and the accessibility rules that came with them. Use before changing the connect card, title bar, menus, terminal, update card, fonts or any visible text, so a settled decision is not reopened.
 ---
 
 # Interface rules
 
 **Owner's preferences**
-- **Less text.** Do not add explanatory sentences, notes or labels to the page. Remove words before adding them; the connect card is a heading and three buttons (Bluetooth, USB cable, Replay).
-- **No pop-up windows for choices.** Bluetooth opens a list inside the same card, with "+ Add a device…" as the last row. With nothing remembered it calls Chrome's chooser straight away.
-- **Theme stays on its own button** (no gear or settings menu). Save stays visible in the title bar. Battery is its own menu, greyed out when unreported.
-- **Words become icons on narrow screens** (Save, status, Disconnect, the word "Battery"), never a second row of controls at 390 px.
-- **Device facts come from the device** and are shown in the device-name menu, each with its label (Name, Manufacturer, Model, Firmware). Nothing about the device is built into the page.
+- **Less text.** Do not add explanatory sentences, notes or labels to the page. Remove words before adding them; the connect card is a heading, two connection buttons with icons (Bluetooth, USB cable) and, below a line, a quiet **Open a recording** (play icon): a recording is not a connection, so it is kept apart.
+- **Sentence case** on buttons and links: "Cancel", "Try again", "Choose another device", "Connection details", "Add a device".
+- **No pop-up windows for choices.** Bluetooth opens a list inside the same card, with "Add a device" (a plus icon, no "…") as the last row. Under each name: the serial number when the device reports one, and when it was last used, so two devices of one name can be told apart. With nothing remembered it calls Chrome's chooser straight away.
+- **Theme stays on its own button** (no gear or settings menu). Save stays visible in the title bar. **Battery is a reading, not a menu** (icon and percentage), greyed out when unreported.
+- **Words become icons on narrow screens** (Save, Update, status, Disconnect, the word "Battery"), never a second row of controls at 390 px.
+- **Device facts come from the device** and are shown in the device-name menu, each with its label (Name, Manufacturer, Model, Serial number, Firmware). Nothing about the device is built into the page.
 - **Disconnect** is red with an icon and asks nothing. **Cancel** works at every moment of a connection.
+- **A lost link greys the terminal** (what is on screen is history, not a live prompt; no cursor). The status shows the red symbol and "Connection lost", with no "!".
+- **Firmware update is a card over the terminal**, the owner's choice over a progress bar or progress in the title bar. Its Update button sits next to Save and appears only when the device offers the update service. While it sends or waits for the restart it cannot be closed, only stopped (Stop, Stop waiting). A file can be dropped anywhere on the page.
+- **A failed Bluetooth attempt has its own card** in place of the connect card (not inside it): why, **Try again**, **Choose another device**, **Back** (Escape too). On desktop Linux, when pairing failed or the link would not open (a stale pairing on one side looks like that), it also offers **Download pairing script** and the command that runs it (`bash ~/Downloads/pair-linux.sh`) with **Copy**. The pairing hint shown while connecting can be closed (×). The script is the same for every device (a live list of the named devices nearby, arrows and Enter, no fixed wait) and asks for the passkey itself, never the page. The page never tries again by itself while that card is open (not on a timer, not on returning to the window), so it never competes with the script for the device: the person presses **Try again**.
 - **Footer** is one small grey line: copyright, AGPL-3.0 source link, version (from `package.json`).
 - **Fonts:** Geist for the interface, JetBrains Mono for the terminal, no ligatures. Font and size options are in `TODO.md`.
 
 **Accessibility rules that must keep holding**
 - Menus are `<details>`; Escape closes them and returns focus to their button; clicking elsewhere closes them.
-- One polite live region for the connection; the running timer is `aria-hidden`; the status word and the Save "not saved yet" mark are spoken, not only drawn.
+- One polite live region for the connection; the running timer is `aria-hidden`; the status word and the Save "not saved yet" mark are spoken, not only drawn. The update card has its own polite region, and only one of the two may speak at a time.
+- The update card moves focus to each state's main button (or its heading) only when the state changes, not on every redraw; Escape closes it when it is not busy.
 - Tab goes to the device, so Shift+Tab leaves the terminal. The full-screen dashboard (alternate screen) is not read out.
-- Touch targets 44 px (28 px with a pointer); text and all 16 terminal colours at least 4.5:1 in every theme (`tests/themes.test.ts`).
+- Touch targets 44 px (28 px with a pointer); text and all 16 terminal colours at least 4.5:1, status symbols 3:1, in every theme (`tests/themes.test.ts`, `tests/contrast.test.ts`).
 - Nothing is conveyed by colour alone.

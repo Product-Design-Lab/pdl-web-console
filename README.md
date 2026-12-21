@@ -10,7 +10,7 @@ A console for any device over **Bluetooth UART** or **USB serial**, in one HTML 
 
 | | |
 |---|---|
-| ![The start screen: Bluetooth, USB cable, Replay](docs/images/start.png) | **Three buttons.** **Bluetooth** and **USB cable** connect; **Replay** plays back a saved recording. |
+| ![The start screen: Bluetooth, USB cable, Open a recording](docs/images/start.png) | **Bluetooth** and **USB cable** connect. Below a line, **Open a recording** plays back a saved one, with no device. |
 | ![Remembered devices in a list inside the card](docs/images/bluetooth-list.png) | **Remembered devices.** With none remembered, Bluetooth opens Chrome's own device list straight away (a page cannot restyle it, and devices with no name are left out). Otherwise it opens this list in the same card: × forgets a device and **Add a device** opens Chrome's list. Under each name: the serial number (when the device reports one in Device Information) and when it was last used, so devices with the same name can be told apart. One device that Chrome gave a new id is merged back into one row by its serial number; rows only the page remembers are dropped after 90 days unused. The page remembers the last 8 devices it connected to, in this browser. |
 | ![The connecting screen with a spinner, the phase, the elapsed time and Cancel](docs/images/connecting.png) | **Connecting.** The phase, the elapsed time, help when a step is slow (including pairing help) and **Cancel**, which works at every moment. **Connection details** holds the timestamped log. A failed attempt says why in plain words and offers **Try again** and **Choose another device**. Screen readers hear phase changes only, never the timer. |
 
@@ -60,11 +60,20 @@ On a narrow window the words in the title bar become icons, and touch keys (Esc,
 
 ![Replaying a recording with play, a timeline and speed](docs/images/replay.png)
 
-**Replay** takes a `.cast` file (one this console saved, or any asciicast v2 file) and plays it in the terminal like a video: play/pause, a draggable timeline, the time and a speed from 0.5× to 8×. Space plays and pauses, the arrows jump 5 seconds, and notes in the recording (such as "connection lost") show beside the controls. **Close replay** returns to the start screen.
+**Open a recording** takes a `.cast` file (one this console saved, or any asciicast v2 file) and plays it in the terminal like a video: play/pause, a draggable timeline, the time and a speed from 0.5× to 8×. Space plays and pauses, the arrows jump 5 seconds, and notes in the recording (such as "connection lost") show beside the controls. **Close replay** returns to the start screen.
 
 **Chrome on Linux** has Web Bluetooth off by default: open `chrome://flags/#enable-web-bluetooth`, set it to Enabled, relaunch. The page says so when it is needed.
 
-**Pairing on Linux (Ubuntu).** A device that asks for a passkey may get no passkey box on a Linux desktop, and the connection then times out. A browser cannot type the passkey, so pair once from a terminal: `node scripts/pair-linux.mjs [address]` asks for the passkey and pairs through `bluetoothctl` (BlueZ). The console connects without asking afterwards. If a device was paired before and no longer answers, remove it first with `bluetoothctl remove <address>`.
+**Pairing on Linux.** A device that asks for a passkey may get no passkey box on a Linux desktop (the box comes from the desktop's Bluetooth agent, and not every desktop has one), and the connection then times out. A browser cannot type the passkey, so pair the device once outside the browser; the console then connects without asking.
+
+1. **In the Bluetooth settings** (GNOME Settings, KDE's Bluetooth panel, or Blueman): choose the device and enter its passkey there.
+2. **With the pairing script**, when there is no Bluetooth settings app or it shows no passkey box. It needs only BlueZ (`bluetoothctl`). When pairing fails on Linux, the console's failure card offers **Download pairing script** and the command that runs it, with **Copy**:
+   ```
+   bash ~/Downloads/pair-linux.sh
+   ```
+   (`bash` runs it as downloaded: browsers never save a download as executable, so `./pair-linux.sh` would be refused.) The script is also served on its own as [`pair-linux.sh`](https://product-design-lab.github.io/pdl-web-console/pair-linux.sh) (source: `src/lib/pair-linux.sh`). It is the same for every device: it lists the named Bluetooth devices nearby as they are found (no waiting: pick with the arrow keys and Enter as soon as yours shows, or q to stop), pairs the one you choose and asks for the passkey in the terminal when the device wants it (or shows the number to type or compare). The console never asks for the passkey. If the computer is already paired with the device it offers to remove that pairing first, the usual reason a paired device stops answering. Give an address (`bash pair-linux.sh AA:BB:CC:DD:EE:FF`) to skip the list.
+
+By hand, the same is `bluetoothctl`, then `agent KeyboardDisplay`, `default-agent`, `scan on`, `pair <address>`, the passkey, `quit`; `bluetoothctl remove <address>` removes an old pairing.
 
 ## Pictures
 
@@ -77,11 +86,14 @@ SvelteKit (Svelte 5) and TypeScript. **The site is built on your machine and com
 npm install
 npm run dev       # local development server
 npm run check     # type check
-npm test          # node:test on the pure modules in src/lib
+npm test          # node:test on the pure modules in src/lib, and the Linux pairing script against a fake BlueZ (needs python3 for the terminal)
 npm run build     # compile the static site into site/ (one index.html, script and styles inlined)
 npm run preview   # serve the production build locally
 npm run verify    # check site/ is complete and was built from the current sources
-npm run deploy    # check + test + build + verify, then `git add site` (stages only; it never commits or pushes)
+npm run smoke     # open a fresh dev server and the built site/ in headless Chrome: the page must start and its cards work (needs Chrome)
+npm run e2e       # the connection flows of the built site/ in headless Chrome, with a simulated device that connects, needs pairing, refuses the link, stalls, ...
+npm run deploy    # check + test + build + verify + smoke + e2e, then `git add site` (stages only; it never commits or pushes)
+HW_ADDR=AA:BB:CC:DD:EE:FF HW_PASSKEY=123456 npm run test:hardware   # Linux: a real device, real BlueZ and a real Chrome window; it unpairs the device and pairs it again
 npm run screenshots   # rebuild the pictures in docs/images/ for this README (needs Chrome and Python with Pillow)
 ```
 

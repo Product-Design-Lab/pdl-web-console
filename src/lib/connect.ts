@@ -36,7 +36,7 @@ export function elapsedText(seconds: number): string {
   return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
 }
 
-export function recoveryHeading(name: string | null): string { return name ? "Couldn't Connect to " + name : "Couldn't Connect over Bluetooth"; }
+export function recoveryHeading(name: string | null): string { return name ? "Couldn't connect to " + name : "Couldn't connect over Bluetooth"; }
 export const RECOVERY_ACTIONS = { primary: "Try again", secondary: "Choose another device" } as const;
 
 /** The one text a screen reader is told about the connect screen. It never contains the running timer, so it changes only
