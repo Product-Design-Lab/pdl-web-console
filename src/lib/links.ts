@@ -9,6 +9,7 @@
  */
 
 import { NOTIFY_STEP, PAIRING_SECONDS } from "./help.ts";
+import { SMP_SERVICE, SMP_CHARACTERISTIC, sameBytes, type SmpPort } from "./smp.ts";
 
 const NUS_SERVICE = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";   // serial-over-Bluetooth console service
 const NUS_RX = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";        // we write here
@@ -27,6 +28,10 @@ export interface Link {
   onLog: (text: string) => void;
   /** Bluetooth only: signal strength in dBm when the browser reports one (it often cannot while a link is open). */
   onSignal?: (rssi: number) => void;
+  /** Bluetooth only: the device offers firmware update (set once connected). */
+  canUpdate?: boolean;
+  /** Bluetooth only: the firmware-update channel (subscribed when an update starts). */
+  smpPort?(): Promise<SmpPort>;
   open(): Promise<void>;
   write(bytes: Uint8Array): Promise<void>;
   close(): Promise<void>;
@@ -38,6 +43,11 @@ class BleLink implements Link {
   rx!: BluetoothRemoteGATTCharacteristic; tx!: BluetoothRemoteGATTCharacteristic;
   onData: (bytes: Uint8Array) => void = () => {}; onClose: () => void = () => {}; onInfo: (info: DeviceInfo) => void = () => {}; onLog: (text: string) => void = () => {};
   onSignal: (rssi: number) => void = () => {};
+  /** True when the device offers the standard firmware-update service (found while connecting). */
+  canUpdate = false; smpChar?: BluetoothRemoteGATTCharacteristic; smpHandler?: (e: Event) => void;
+  /* every update-channel object this link has had: after the device restarts, Chrome hands out a new one but may keep
+     delivering replies to the old one, so the handler listens on all of them */
+  smpChars: BluetoothRemoteGATTCharacteristic[] = []; smpLast: { bytes: Uint8Array; at: number } | null = null;
   adAbort?: AbortController;
   constructor(device: BluetoothDevice) {
     this.device = device; this.name = device.name || "Bluetooth device";
@@ -47,13 +57,13 @@ class BleLink implements Link {
    *  request lists every printable first character as a name prefix: a device with no name matches none and is left out. */
   static async pick(): Promise<BleLink> {
     const filters = Array.from({ length: 95 }, (_, k) => ({ namePrefix: String.fromCharCode(32 + k) }));
-    const device = await navigator.bluetooth!.requestDevice({ filters, optionalServices: [NUS_SERVICE, DEVICE_INFO_SERVICE, BATTERY_SERVICE] });
+    const device = await navigator.bluetooth!.requestDevice({ filters, optionalServices: [NUS_SERVICE, DEVICE_INFO_SERVICE, BATTERY_SERVICE, SMP_SERVICE] });
     return new BleLink(device);
   }
   get id(): string { return this.device.id; }
   /** Scan, but narrowed to one name: the browser's list then shows just that device (when it is nearby). */
   static async pickNamed(name: string): Promise<BleLink> {
-    const device = await navigator.bluetooth!.requestDevice({ filters: [{ name }], optionalServices: [NUS_SERVICE, DEVICE_INFO_SERVICE, BATTERY_SERVICE] });
+    const device = await navigator.bluetooth!.requestDevice({ filters: [{ name }], optionalServices: [NUS_SERVICE, DEVICE_INFO_SERVICE, BATTERY_SERVICE, SMP_SERVICE] });
     return new BleLink(device);
   }
   /** Devices this page was already given permission for: they connect without the browser's list. Empty when the browser cannot say. */
@@ -87,8 +97,26 @@ class BleLink implements Link {
       try { await Promise.race([this.tx.startNotifications(), tooLong]); } finally { clearTimeout(timer); }
       this.onLog("Console is ready.");
     } catch (e) { try { this.device.gatt!.disconnect(); } catch (_) {} throw e; }
+    try { this.smpChar = await (await server.getPrimaryService(SMP_SERVICE)).getCharacteristic(SMP_CHARACTERISTIC); if (!this.smpChars.includes(this.smpChar)) this.smpChars.push(this.smpChar); this.canUpdate = true; } catch (_) { this.canUpdate = false; }   // optional: only a device that can update itself has it
     this.readInfo(server).catch(() => {});                       // optional services: never block the console
     this.watchSignal().catch(() => {});
+  }
+  /** The firmware-update channel: subscribed only when an update starts (a device that needs pairing asks then, not at connect). */
+  async smpPort(): Promise<SmpPort> {
+    const ch = this.smpChar; if (!ch) throw new Error("This device cannot be updated from here.");
+    const port: SmpPort = {
+      onNotify: () => {},
+      write: bytes => ch.writeValueWithoutResponse(bytes as BufferSource),
+    };
+    for (const c of this.smpChars) if (this.smpHandler) c.removeEventListener("characteristicvaluechanged", this.smpHandler);
+    this.smpHandler = e => {
+      const v = (e.target as BluetoothRemoteGATTCharacteristic).value!, bytes = new Uint8Array(v.buffer, v.byteOffset, v.byteLength).slice(), now = Date.now();
+      if (this.smpLast && now - this.smpLast.at < 200 && sameBytes(this.smpLast.bytes, bytes)) return;   // the same piece delivered twice (seen on Linux): a repeat would break a reply sent in pieces
+      this.smpLast = { bytes, at: now }; port.onNotify(bytes);
+    };
+    for (const c of this.smpChars) c.addEventListener("characteristicvaluechanged", this.smpHandler);
+    await ch.startNotifications();
+    return port;
   }
   /** Ask the browser for advertising reports from this device; each carries a signal strength. Many devices stop advertising
    *  while connected, so this may report nothing; the page then shows "signal not available". */

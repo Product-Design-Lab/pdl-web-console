@@ -7,6 +7,12 @@
   import { BleLink, SerialLink, SERIAL_DEFAULTS, type Link, type DeviceInfo } from "#lib/links";
   import { THEMES, KEYS } from "#lib/themes";
   import ReplayBar from "#lib/components/ReplayBar.svelte";
+  import UpdateCard from "#lib/components/UpdateCard.svelte";
+  import { readUpdate, forDevice, type UpdateImage } from "#lib/updatepkg";
+  import { isBusy, takesFile, ProgressMeter, errorState, revertedState, type UpdateState } from "#lib/updatecard";
+  import { SmpClient } from "#lib/smp";
+  import { listImages } from "#lib/ota";
+  import { send as sendUpdate, awaitReturn, check as checkUpdate, RefusedError, NoRestartError, type UpdateHooks, type Progress, type Sent } from "#lib/update";
   import { parseCast, createReplay, formatTime } from "#lib/replay";
   import { barsFor, SIGNAL_MAX_AGE_S } from "#lib/signal";
   import { failedWhilePairing, pairingText, browserLinks } from "#lib/help";
@@ -26,6 +32,7 @@
   let resumeTo: Status | null = null;          // where Cancel goes back to when the attempt was a Reconnect
 
   let status = $state<Status>("idle");
+  let upd = $state<UpdateState | null>(null);   // the firmware update card, when one is open
   let devName = $state("Web Console");
   let devInfo = $state("");
   let devAttrs = $state<DeviceInfo>({});   // what the connected device reports about itself
@@ -89,7 +96,7 @@
   const view = $derived(statusView(status, transport));
   const details = $derived(connectionDetails({ transport, name: devName, signalDbm: signalNow, connectedAt, lastActivityAt, bytesIn, bytesOut, now: clock }));
   const showConnect = $derived(status === "idle" || status === "connecting");
-  const dropped = $derived(status === "lost");
+  const dropped = $derived(status === "lost" && !isBusy(upd));
   const showKeys = $derived(status === "connected" && (matchMedia("(pointer: coarse)").matches || width <= 700));
   const canBle = !!navigator.bluetooth, canSerial = !!navigator.serial;
 
@@ -141,7 +148,7 @@
     l.onInfo = showInfo;
     l.onClose = () => {   // a USB unplug can report twice (the port event and the read loop): the second is ignored
       if (link !== l || (status !== "connected" && status !== "connecting")) return;
-      rec.marker("connection lost"); noticeText = "The connection was lost. The device may be off or out of range."; setStatus("lost");
+      rec.marker("connection lost"); if (isBusy(upd)) { setStatus("lost"); return; } noticeText = "The connection was lost. The device may be off or out of range."; setStatus("lost");
     };
     pending = l; cancellable = true;
     try { await l.open(); }
@@ -232,6 +239,95 @@
     link = null; unsaved = false; canSave = false; term.reset(); rec.start({}); setStatus("idle"); loadKnown();
   }
 
+  /* ---- firmware update (standard SMP service, same Bluetooth link) ---- */
+  let updFiles: UpdateImage[] = [];
+  let updAbort: AbortController | null = null;
+  const canUpdate = $derived(status === "connected" && !!link?.canUpdate && !upd);
+  const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
+  function startUpdate() { updFiles = []; upd = { kind: "choose" }; }
+  function closeUpdate() { if (isBusy(upd)) return; upd = null; updFiles = []; term?.focus(); }
+  const sizeOf = (n: number) => formatBytes(n);
+  /* A file dragged onto the page: the browser never opens or downloads it. When an update can start (or the card is asking for a file),
+     the whole window is the drop target and the file goes to the card; otherwise the drop is refused. Capture phase, so no part of the
+     page (the terminal, a menu) gets to the drop first. */
+  let fileOver = $state(false);
+  const takesDroppedFile = $derived(canUpdate || takesFile(upd));
+  const hasFiles = (e: DragEvent) => !!e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+  $effect(() => {
+    const over = (e: DragEvent) => { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer!.dropEffect = takesDroppedFile ? "copy" : "none"; fileOver = takesDroppedFile; };
+    const leave = (e: DragEvent) => { if (!e.relatedTarget) fileOver = false; };   // left the window, not just one element
+    const drop = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault(); e.stopPropagation(); fileOver = false;
+      const files = [...e.dataTransfer!.files];
+      if (!files.length || !takesDroppedFile) return;
+      if (!upd) startUpdate();
+      chooseImage(files);
+    };
+    window.addEventListener("dragover", over, true); window.addEventListener("dragleave", leave, true); window.addEventListener("drop", drop, true);
+    return () => { window.removeEventListener("dragover", over, true); window.removeEventListener("dragleave", leave, true); window.removeEventListener("drop", drop, true); };
+  });
+  async function chooseImage(files: File[]) {   // an nRF Connect SDK update package (dfu_application.zip), another zip of images, or the image files themselves
+    let images: UpdateImage[];
+    try { images = await readUpdate(await Promise.all(files.map(async f => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) })))); }
+    catch (e) { upd = { kind: "error", title: "Not a firmware file", text: e instanceof Error ? e.message : "This file could not be read.", action: "choose" }; return; }
+    updFiles = images;
+    const versions = [...new Set(images.map(i => i.info.version))];
+    upd = { kind: "ready", name: files.map(f => f.name).join(", "), version: versions.join(", "), size: sizeOf(images[0].info.size), mixed: versions.length > 1 };
+    const l = link;                                      // the version now running, for the "from → to" line; the card works without it
+    if (l?.smpPort) try { const from = (await listImages(new SmpClient(await l.smpPort(), 3000))).find(i => i.active && i.image === 0)?.version ?? null; if (upd?.kind === "ready") upd = { ...upd, from }; } catch (_) { /* not known */ }
+  }
+  function stopUpdate() { updAbort?.abort(); }
+  /* the flow lives in #lib/update; the page gives it the link and draws its progress */
+  let updRunning = false, updSent: Sent | null = null;   // what was sent, so Try again after the restart only reconnects and checks
+  const updHooks: UpdateHooks = {
+    port: () => { const l = link; if (!l?.smpPort) throw new Error("This device cannot be updated from here."); return l.smpPort(); },
+    linkLost: () => status === "lost",
+    connect: () => { const l = link; return l ? openLink(l, true, ++attemptId) : Promise.resolve(false); },
+    abandonConnect: () => { cancel(); },
+    sleep, now: Date.now,
+  };
+  async function retryUpdate() {
+    if (updRunning) return;
+    if (status !== "connected") await reconnect();
+    if (status === "connected") runUpdate(updSent ? "check" : "send");
+    else upd = { kind: "error", title: "Not connected", text: "Connect to the device and try again.", action: "none" };
+  }
+  async function runUpdate(from: "send" | "check" = "send") {
+    if (updRunning || !link?.smpPort || (from === "send" && !updFiles.length)) return;
+    updRunning = true;
+    const abort = updAbort = new AbortController();
+    let meter: ProgressMeter | null = null, meterFor = "";
+    const show = (p: Progress) => {
+      if (p.step !== "sending") { upd = { kind: "restarting", step: p.step, seconds: Math.round((Date.now() - p.since) / 1000) }; return; }
+      if (!meter || meterFor !== p.name) { meter = new ProgressMeter(Date.now()); meterFor = p.name; }
+      const m = meter.next(p.sent, p.total, Date.now());
+      if (m) upd = { kind: "sending", name: p.name, pct: m.pct, sent: sizeOf(p.sent), total: sizeOf(p.total), left: m.left };
+    };
+    try {
+      let since = Date.now();
+      if (from === "send") {
+        updSent = null;
+        upd = { kind: "sending", name: "", pct: 0, sent: "0 KB", total: "", left: "" };   // the file is named once the device has said which slot runs
+        updSent = await sendUpdate(updHooks, updFiles, show, abort.signal);
+        rec.marker("firmware sent, device restarting");
+        since = await awaitReturn(updHooks, show, abort.signal);
+      }
+      if (!updSent) return;
+      const out = await checkUpdate(updHooks, updSent.hash, show, abort.signal, since);
+      const before = updSent.before; updSent = null;
+      if (out.state === "reverted") { upd = revertedState(out.version); return; }
+      rec.marker("firmware updated to " + out.version);
+      upd = { kind: "done", version: out.version, before };
+    } catch (e) {
+      if (e instanceof NoRestartError) updSent = null;   // nothing restarted: Try again sends again
+      upd = e instanceof RefusedError ? errorState(e.cause, true)
+        : abort.signal.aborted && upd?.kind === "sending" ? { kind: "error", title: "Update stopped", text: "You stopped it. Nothing was installed.", action: "retry" }
+        : errorState(e, false);
+    }
+    finally { updAbort = null; updRunning = false; }
+  }
+
   /* ---- save ---- */
   function download(name: string, text: string, type: string) {
     const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob([text], { type })), download: name });
@@ -320,7 +416,7 @@
     if (titleOpen && titleMenu && !titleMenu.contains(e.target as Node)) titleOpen = false;
     if (themeOpen && themeMenu && !themeMenu.contains(e.target as Node)) themeOpen = false;
   }
-  function leaving(e: BeforeUnloadEvent) { if (unsaved) { e.preventDefault(); e.returnValue = ""; } }
+  function leaving(e: BeforeUnloadEvent) { if (unsaved || isBusy(upd)) { e.preventDefault(); e.returnValue = ""; } }
 </script>
 
 <svelte:window bind:innerWidth={width} onbeforeunload={leaving} onkeydown={keydown} />
@@ -346,6 +442,12 @@
       {:else}
         <span class="btn battery-off" title="The device does not report a battery level" role="img" aria-label="Battery not reported">{@render batteryIcon()}<span aria-hidden="true" class="bat-word">Battery</span></span>
       {/if}
+    {/if}
+    {#if canUpdate}
+      <button class="btn save" type="button" title="Update the device's firmware" onclick={startUpdate}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" /></svg>
+        <span class="label">Update</span>
+      </button>
     {/if}
     {#if canSave && status !== "replay" && status !== "connecting"}
       <details class="menu" bind:this={menu} bind:open={saveOpen}>
@@ -423,6 +525,12 @@
   <Terminal bind:this={term} theme={THEMES[scheme]} ondata={send} onresize={onResize} inactive={showConnect} />
   {#if showConnect}
     <ConnectCard {downloads} {log} {failed} {failure} name={attemptName} {nowMs} {startedAt} {lastLineAt} onretry={retry} attempt={attempt} cancellable={cancellable} busy={status === "connecting"} oncancel={cancel} {canBle} {canSerial} {help} bind:serial bind:replayFile onreplay={startReplay} known={known.map(k => ({ name: k.name, direct: k.direct }))} onknown={i => begin("ble", granted.get(known[i].id) ? { device: granted.get(known[i].id) } : { named: known[i].name })} onforget={i => forget(known[i])} onble={() => begin("ble")} onrefresh={loadKnown} onserial={() => begin("serial")} />
+  {/if}
+  {#if fileOver}
+    <div class="drop-layer" aria-hidden="true"><div>Drop to update firmware<span>An update package (.zip) or image (.bin)</span></div></div>
+  {/if}
+  {#if upd}
+    <UpdateCard view={upd} onchoose={chooseImage} oninstall={() => runUpdate()} onstop={stopUpdate} onclose={closeUpdate} onretry={retryUpdate} />
   {/if}
 </main>
 

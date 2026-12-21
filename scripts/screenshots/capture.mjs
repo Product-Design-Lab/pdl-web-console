@@ -94,6 +94,15 @@ execFileSync("python3", [join(here, "compose.py"), join(images, "themes.png"), "
 
 /* a phone-sized window: the touch keys appear */
 await open({ w: 390, h: 760 }); await connect(); await type("version"); await shot("phone.png");
+/* firmware update: the card in its main states (a made-up image with a valid header and signature area) */
+const image = `(() => { const n = 60000, d = new Uint8Array(n); d.set([0x3d, 0xb8, 0xf3, 0x96]); d[8] = 32; d[20] = 1; d[21] = 3; new DataView(d.buffer).setUint32(12, n - 36, true); d.set([7, 0x69, 4, 0], n - 4); return d; })()`;
+await open(); await connect(); await click(text("Update")); await shot("update-choose.png");
+await js(`(() => { const dt = new DataTransfer(); dt.items.add(new File([${image}], "firmware-1.3.0.bin")); const i = document.querySelector(".update-layer input[type=file]"); i.files = dt.files; i.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+await until("document.querySelector('.update-layer')?.textContent.includes('Install')", "ready"); await sleep(250); await shot("update-ready.png");
+await js("window.__smpDelay = 50; true"); await click(text("Install"));
+await until("document.querySelector('.update-layer')?.textContent.includes('left')", "sending", 20000); await shot("update-sending.png");
+await until("document.querySelector('.update-layer')?.textContent.includes('Now running')", "done", 30000); await sleep(250); await shot("update-done.png");
+
 
 /* replay of a saved recording */
 const cast = ['{"version":2,"width":80,"height":24,"timestamp":1767225600}', ...[[0.3, "demo> "], [0.9, "help"], [1.2, "\r\nCommands:\r\n  help      this list\r\n  version   firmware and build\r\n  battery   charge level\r\n"], [1.4, "demo> "], [2.4, "battery"], [2.7, "\r\nBattery: 87 %\r\ndemo> "]].map(([t, d]) => JSON.stringify([t, "o", d]))].join("\n") + "\n";

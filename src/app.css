@@ -110,6 +110,44 @@ body {
 .notice .btn { color: inherit; text-decoration: underline; min-height: 28px; padding: 0 8px; }
 
 #app { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+/* firmware update card: the connect card's look over the terminal (and over the connect card while the page reconnects).
+   Rhythm: 20 between groups, 8 inside a group, 4 between stacked buttons (.choices; .actions and .bar belong to the header). The readout and the version pair use the console's mono face. */
+.update-layer { z-index: 6; background: color-mix(in srgb, var(--backdrop) 78%, transparent); }
+.update-layer .card { gap: 20px; }
+.update-layer h2:focus { outline: none; }
+.update-layer .choices { display: grid; gap: 4px; }
+.update-layer .drop { display: grid; justify-items: center; gap: 4px; min-height: 144px; align-content: center; padding: 24px 16px; border: 1px dashed var(--separator); border-radius: var(--radius-sm); background: none; color: var(--label); font: 500 .9375rem/20px var(--font); cursor: pointer; transition: background .15s ease-out, border-color .15s ease-out; }
+.update-layer .drop svg { width: 24px; height: 24px; margin-bottom: 4px; fill: none; stroke: var(--label-2); stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.update-layer .drop .drop-or { color: var(--accent-text); font-size: .8125rem; font-weight: 400; }
+.update-layer .drop:hover { background: var(--fill-2); border-color: var(--accent-fill); }
+.update-layer .drop:focus-visible { outline: 3px solid var(--accent-fill); outline-offset: 2px; }
+/* a file dragged over the window: the whole page is the target (the layer itself lets the drop through) */
+.drop-layer { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; pointer-events: none; background: color-mix(in srgb, var(--backdrop) 72%, transparent); }
+.drop-layer div { display: grid; justify-items: center; gap: 4px; padding: 32px 40px; border: 2px dashed var(--accent-fill); border-radius: 22px; background: var(--bg-2); color: var(--label); font: 500 1.0625rem/24px var(--font); }
+.drop-layer span { color: var(--label-2); font-size: .8125rem; font-weight: 400; }
+.update-layer .file { display: grid; gap: 4px; }
+.update-layer .file b { font-weight: 500; overflow-wrap: anywhere; }
+.update-layer .file > span:not(.pair), .update-layer .sub { color: var(--label-2); font-size: .8125rem; }
+.update-layer .sub { overflow-wrap: anywhere; }
+.pair { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; font: 400 .875rem/20px var(--font-console); color: var(--label-2); font-variant-numeric: tabular-nums; }
+.pair .to { color: var(--label); font-weight: 500; }
+.pair .size { margin-left: auto; font-family: var(--font); font-size: .8125rem; }
+.pair.big { font-size: 1.25rem; line-height: 28px; }
+.update-layer .note { display: flex; gap: 8px; align-items: baseline; color: var(--label); font-size: .8125rem; }
+.update-layer .note::before { content: ""; width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--orange); transform: translateY(-1px); }
+.readout { display: grid; gap: 8px; }
+.pct { font: 500 2.5rem/1 var(--font-console); font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+.pct small { font-size: 1.25rem; margin-left: 4px; color: var(--label-2); letter-spacing: 0; }
+.track { height: 6px; border-radius: 3px; background: var(--fill); overflow: hidden; }
+.track span { display: block; height: 100%; background: var(--accent-fill); transform-origin: left; transition: transform .25s linear; }   /* one redraw every 250 ms: the bar glides between them */
+.meter { display: flex; justify-content: space-between; gap: 8px; color: var(--label-2); font-size: .8125rem; font-variant-numeric: tabular-nums; }
+.steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.steps li { display: flex; align-items: center; gap: 12px; }
+.steps li.did { color: var(--label-2); }
+.tick { width: 18px; height: 18px; flex: none; fill: none; stroke: var(--ok); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.clock { margin-left: auto; color: var(--label-2); font: 400 .8125rem/1 var(--font-console); font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) { .track span { transition: none; } }
+
 main { flex: 1; min-height: 0; min-width: 0; overflow: hidden; position: relative; background: var(--term-bg); }
 /* out of the flow, so the terminal's own size (80 columns before the first fit) can never push the page wider */
 #term { position: absolute; inset: 0; overflow: hidden; }

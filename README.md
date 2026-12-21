@@ -35,6 +35,19 @@ A shell prints its prompt only when it receives input. If the device sends nothi
 ### The two save formats
 - **Recording (.cast)** is every byte received and every key typed, with its time, in asciinema's "asciicast v2" format. It replays full-screen programs such as `top` exactly, and any asciicast player can open it.
 - **Plain text (.txt)** is only the device's output with colours and cursor codes removed. Use it to paste into a ticket or an email, or to search and compare. It cannot be replayed.
+## Update the firmware
+
+A device that offers the standard MCUmgr update service (SMP, used by Zephyr and MCUboot devices) gets an **Update** button next to Save. It opens a card over the terminal; the same Bluetooth link carries the update.
+
+| | |
+|---|---|
+| ![The drop area, which also opens the file picker](docs/images/update-choose.png) | **Choose.** Click the drop area to pick a file, or drop the file anywhere on the page (a dashed layer shows the window is the target; the browser never opens or downloads it). The file is the `dfu_application.zip` that the nRF Connect SDK builds, or the signed MCUboot image itself. A device with two slots that runs from either (direct XIP) needs one image per slot: the SDK's zip holds both, or choose the two `.bin` files together. |
+| ![The chosen file with its version and size, and Install](docs/images/update-ready.png) | **Ready.** The file, its version and size. A file that is cut off or damaged is refused here, and images of different versions are flagged, and so is a version that is the same as or older than the one the device runs (a device that boots the newest image keeps its own then). **Install** sends it. |
+| ![Sending with a percentage, progress and time left](docs/images/update-sending.png) | **Sending.** Percentage, amount sent and time left. **Stop** works until the upload is complete; nothing is installed before that. On a two-slot device the page asks which slot is running and sends the image for the other one: the zip's `manifest.json` says which is which, and loose images carry their slot's address. If the device still refuses an image before taking any data, the page tries the other. |
+| ![The new version is running](docs/images/update-done.png) | **Done.** The device restarts, the page connects again, confirms the new image and shows the version now running and the one before. If the device went back to the old version, the card says so; if the link dropped it says nothing was installed and offers **Try again**. After 45 s it says it is still waiting; after 3 minutes it stops, and **Try again** then only connects and checks the version, without sending the image again. |
+
+The page cannot see the link's packet size, so it sends 192 bytes at a time and halves that when the device stops answering. The device checks the image's signature itself; the page only checks that the file is whole.
+
 
 ## Light, dark and small screens
 

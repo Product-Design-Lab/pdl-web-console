@@ -85,3 +85,13 @@ test("fonts: Geist for the interface and JetBrains Mono for the terminal, both b
   assert.match(term, /fontSize: 14, lineHeight: 1\.35, letterSpacing: 0/);
   assert.match(term, /document\.fonts\.load\(.*\)\.then\(.*fit\(\)/);   // measured again once the font has loaded
 });
+
+test("the update card's drop area is also its file button, and the page takes a file dropped anywhere", () => {
+  const card = readFileSync(new URL("../src/lib/components/UpdateCard.svelte", import.meta.url), "utf8");
+  assert.match(card, /<button class="drop" type="button" data-main onclick=\{\(\) => input\?\.click\(\)\}>/);
+  assert.doesNotMatch(card, />Choose file…</);   // one target, not a drop area next to a button
+  assert.doesNotMatch(card, /ondrop=/);          // the page handles every drop, so a file is never taken twice
+  for (const ev of ["dragover", "dragleave", "drop"]) assert.match(page, new RegExp(`window\\.addEventListener\\("${ev}", \\w+, true\\)`));
+  assert.match(page, /dropEffect = takesDroppedFile \? "copy" : "none"/);   // refused, but never opened or downloaded by the browser
+});
+
