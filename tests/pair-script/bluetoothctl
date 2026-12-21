@@ -54,7 +54,8 @@ out "Agent registered"
        out "[NEW] Device $DEV Test device" ;;
   esac
   # a device whose old pairing was removed is found again by the scan
-  for i in $(seq 1 60); do sleep 0.2; if [ -e "$D/removed" ] && [ ! -e "$D/refound" ]; then : >"$D/refound"; out "[DEL] Device $DEV Test device"; sleep 0.3; out "[NEW] Device $DEV Test device"; fi; done
+  for i in $(seq 1 60); do sleep 0.2; kill -0 $$ 2>/dev/null || exit 0   # the fake has quit
+    if [ -e "$D/removed" ] && [ ! -e "$D/refound" ]; then : >"$D/refound"; out "[DEL] Device $DEV Test device"; sleep 0.3; out "[NEW] Device $DEV Test device"; fi; done
 ) &
 
 while IFS= read -r cmd; do

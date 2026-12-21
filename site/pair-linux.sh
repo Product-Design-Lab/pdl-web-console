@@ -33,7 +33,9 @@ closing() {
   if [ "$k" = $'\e' ]; then more=""; IFS= read -r -s -t 0.05 -n8 more </dev/tty; [ -z "$more" ] || k=x; fi   # an arrow key, not Esc
   printf '\n' >/dev/tty
   case $k in ""|$'\e') ;; *) return ;; esac
-  case $(ps -o comm= -p "$PPID" 2>/dev/null) in   # only an interactive shell, so the window closes with it
+  # only the shell the terminal window started (it leads its session), never a wrapper such as npm or sh -c
+  [ "$(ps -o sid= -p "$PPID" 2>/dev/null | tr -d ' ')" = "$PPID" ] || return
+  case $(ps -o comm= -p "$PPID" 2>/dev/null) in
     bash|zsh|fish|sh|dash|ksh|-bash|-zsh) kill -HUP "$PPID" 2>/dev/null ;;
   esac
 }
@@ -58,6 +60,7 @@ stage_end() {  # $1: the mark, ok unless given
   if [ $fancy = 1 ]; then printf '\r\e[K%s %s  %s\n' "${1:-$ok}" "$stage" "$(took "$stage_t")"; else say "${1:-$ok} $stage ($(took "$stage_t"))"; fi
   stage=""
 }
+tty_saved=$(stty -g </dev/tty 2>/dev/null) || tty_saved=""   # put back however this ends
 hush() { [ $fancy = 1 ] && [ -n "$stage" ] && printf '\r\e[K'; return 0; }   # clear the spinner line before a question
 
 command -v bluetoothctl >/dev/null || die "bluetoothctl is missing. Install BlueZ (Ubuntu/Debian: sudo apt install bluez) and try again."
@@ -76,8 +79,10 @@ if [ -n "$addr" ]; then
 fi
 
 # One bluetoothctl stays open for the whole run: it scans, lists the devices, pairs and answers the questions
-coproc BT { exec bluetoothctl 2>&1; }
-send() { printf '%s\n' "$1" >&"${BT[1]}" 2>/dev/null; }
+# It ignores the hangup sent when the terminal window is closed: the script, not the hangup, makes it stop (see bt_stop).
+coproc BT { trap '' HUP; exec bluetoothctl 2>&1; }
+bt_in=${BT[0]} bt_out=${BT[1]}   # copies: bash clears BT as soon as bluetoothctl has ended
+send() { printf '%s\n' "$1" 2>/dev/null >&"$bt_out"; }
 # bluetoothctl is this computer's pairing agent while it runs, so BlueZ may be waiting on it for an answer (the browser
 # can start a pairing too). If it vanishes without answering, bluetoothd 5.85 crashes and Bluetooth restarts. So it never
 # just ends: any open question gets an answer that declines it (an empty line), the agent is switched off, then it quits.
@@ -88,7 +93,6 @@ bt_stop() {
   for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do kill -0 "$pid" 2>/dev/null || return 0; sleep 0.1; done
   kill "$pid" 2>/dev/null; return 0
 }
-tty_saved=""
 cleanup() {
   local st=$?
   [ $fancy = 1 ] && [ -n "$stage" ] && printf '\n' 
@@ -107,7 +111,8 @@ seen="" fresh="" partial="" changed=0
 declare -A here=() asked=()  # asked: addresses whose name was looked up (BlueZ sends no [NEW] for a device it already knows)
 addrs=() names=()
 put() {  # address, name; a device with no name is shown under its address, so it is left out
-  local i
+  local i n=${2//[[:cntrl:]]/}   # a name is printed to the terminal: no control characters
+  set -- "$1" "$n"
   [ -n "$2" ] && [ "$2" != "${1//:/-}" ] || return
   for i in "${!addrs[@]}"; do
     if [ "${addrs[i]}" = "$1" ]; then [ "${names[i]}" = "$2" ] || { names[i]=$2; changed=1; }; return; fi
@@ -132,16 +137,16 @@ note() {  # one line: "[NEW] Device AA:.. Name", "[CHG] Device AA:.. Name: X", "
     DEL) unset "here[$a]"; drop "$a" ;;
   esac
 }
-known_name() { bluetoothctl info "$1" 2>/dev/null | sed -n 's/^[[:space:]]*Name: //p' | head -n1; }
+known_name() { timeout 5 bluetoothctl info "$1" 2>/dev/null | sed -n 's/^[[:space:]]*Name: //p' | head -n1; }
 # A connected device stops advertising, so the scan never finds it: list the connected ones first
 while read -r _ a n; do
   [[ $a =~ ^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$ ]] || continue
-  bluetoothctl info "$a" 2>/dev/null | grep -q '^[[:space:]]*Connected: yes' || continue
+  timeout 5 bluetoothctl info "$a" 2>/dev/null | grep -q '^[[:space:]]*Connected: yes' || continue
   a=${a^^}; here[$a]=1; asked[$a]=1; put "$a" "$n"
-done < <(bluetoothctl devices 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g')
+done < <(timeout 10 bluetoothctl devices 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g')
 pump() {  # take what bluetoothctl printed within $1 seconds; fails once bluetoothctl has ended
   local chunk="" line
-  IFS= read -r -t "$1" -d '' chunk <&"${BT[0]}"   # a prompt has no newline: take what has arrived
+  IFS= read -r -t "$1" -d '' chunk 2>/dev/null <&"$bt_in"   # a prompt has no newline: take what has arrived
   if [ -z "$chunk" ]; then [ -n "${BT_PID:-}" ] && kill -0 "$BT_PID" 2>/dev/null; return; fi
   chunk=$(printf '%s' "$chunk" | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' | tr -d '\001\002\r'; printf x); chunk=${chunk%x}
   seen+=$chunk; fresh+=$chunk; partial+=$chunk
@@ -150,12 +155,14 @@ pump() {  # take what bluetoothctl printed within $1 seconds; fails once bluetoo
 }
 
 # The list: devices appear as they are found; arrows (or j/k) move, Enter picks, q stops
-sel=0 drawn=0
+sel=0 sel_a="" drawn=0   # sel_a: the highlighted device, so the highlight follows it when the list changes
 draw() {
   local h w n=${#addrs[@]} top=0 i row out=""
+  if [ -n "$sel_a" ]; then for i in "${!addrs[@]}"; do [ "${addrs[i]}" = "$sel_a" ] && sel=$i; done; fi
   h=$(tput lines 2>/dev/null || echo 24); w=$(tput cols 2>/dev/null || echo 80)
   h=$((h - 3)); [ $h -lt 3 ] && h=3
   [ $sel -ge $n ] && sel=$((n > 0 ? n - 1 : 0))
+  sel_a=${addrs[sel]:-}
   [ $sel -ge $h ] && top=$((sel - h + 1))
   [ $drawn -gt 0 ] && out+=$'\e['"$drawn"'A'
   out+=$'\r\e[J'; drawn=1
@@ -174,7 +181,7 @@ draw() {
 }
 pick() {
   local k k2
-  tty_saved=$(stty -g </dev/tty) && stty -echo -icanon </dev/tty
+  stty -echo -icanon </dev/tty
   printf '\e[?25l'; draw
   while :; do
     pump 0.05 || die "bluetoothctl stopped. Run this again."
@@ -182,15 +189,15 @@ pick() {
     IFS= read -r -n1 -t 0.1 k </dev/tty || continue
     case $k in
       $'\e') k2=""; IFS= read -r -n2 -t 0.05 k2 </dev/tty
-             case $k2 in '[A') [ $sel -gt 0 ] && sel=$((sel - 1)) ;; '[B') sel=$((sel + 1)) ;; *) continue ;; esac; draw ;;
-      k) [ $sel -gt 0 ] && sel=$((sel - 1)); draw ;;
-      j) sel=$((sel + 1)); draw ;;
+             case $k2 in '[A') [ $sel -gt 0 ] && sel=$((sel - 1)) ;; '[B') sel=$((sel + 1)) ;; *) continue ;; esac; sel_a=""; draw ;;
+      k) [ $sel -gt 0 ] && sel=$((sel - 1)); sel_a=""; draw ;;
+      j) sel=$((sel + 1)); sel_a=""; draw ;;
       q|Q) printf '\e[%sA\r\e[J' "$drawn"; say "Stopped. Nothing was paired."; exit 0 ;;
-      '') [ ${#addrs[@]} -gt 0 ] && break ;;
+      '') [ ${#addrs[@]} -gt 0 ] && { draw; break; } ;;   # draw: sel is the highlighted device's row now
     esac
   done
   printf '\e[%sA\r\e[J\e[?25h' "$drawn"
-  stty "$tty_saved" </dev/tty; tty_saved=""
+  stty "$tty_saved" </dev/tty
   addr=${addrs[sel]}; say "${names[sel]} ($addr)"
 }
 
@@ -210,7 +217,7 @@ fi
 # is answered once: when its "Request ..." line comes (or, if this bluetoothctl prints none, the first time it is asked)
 # The device may be busy: the browser (or another app) has a link to it, or has a pairing of its own running. Two
 # pairings at once both stall, so this one clears the way first: it closes that link, or stops that pairing and asks again.
-connected() { bluetoothctl info "$1" 2>/dev/null | grep -q '^[[:space:]]*Connected: yes'; }
+connected() { timeout 5 bluetoothctl info "$1" 2>/dev/null | grep -q '^[[:space:]]*Connected: yes'; }
 settle() {  # wait up to $1 seconds while the device is still connected
   local t=$((SECONDS + $1)); while [ $SECONDS -lt $t ] && connected "$addr"; do pump 0.2 || break; tick; done
 }
@@ -240,7 +247,9 @@ while [ $SECONDS -lt $deadline ]; do
   fi
   if grep -q "Request \(passkey\|confirmation\)" <<<"$fresh"; then answered=0; fi
   if [ $answered = 0 ] && grep -q "Enter passkey.*:" <<<"$fresh"; then
-    fresh="" answered=1; stage_end; send "$(secret "Passkey for the device (digits): ")"
+    fresh="" answered=1; stage_end
+    while key=$(secret "Passkey for the device (digits): "); ! [[ $key =~ ^[0-9]{1,6}$ ]]; do say "Digits only, up to 6."; done
+    send "$key"
     stage "Waiting for the device to accept the passkey"
   elif [ $answered = 0 ] && p=$(grep -o "Confirm passkey [0-9]\{6\}" <<<"$fresh"); then
     fresh="" answered=1; stage_end; a=$(ask "Does the device show ${p##* }? [y/n] ")
@@ -249,7 +258,9 @@ while [ $SECONDS -lt $deadline ]; do
   elif p=$(grep -o "Passkey: [0-9]\{6\}" <<<"$fresh"); then
     fresh="" answered=1; hush; say "Type ${p##* } on the device."   # the person is busy with the device: no "no answer yet"
   elif grep -qE "(Authorize service|Request authorization).*:" <<<"$fresh"; then
-    fresh=""; send "yes"
+    # only while this device is being paired, and never for another device named in the question
+    if [ $pairing = 1 ] && ! grep -E "(Authorize service|Request authorization)" <<<"$fresh" | grep -oE "([0-9A-F]{2}:){5}[0-9A-F]{2}" | grep -qv "^$addr$"; then send "yes"; else send "no"; fi
+    fresh=""
   fi
   [ $pairing = 1 ] || continue
   # Pairing may also be started by someone else, such as the console trying again in the browser: then this agent still
@@ -257,7 +268,7 @@ while [ $SECONDS -lt $deadline ]; do
   if grep -qE "Pairing successful|Already paired|AlreadyExists|Device $addr (Paired|Bonded): yes" <<<"$seen"; then result=0; break; fi
   if [ $((SECONDS - checked)) -ge 2 ]; then
     checked=$SECONDS
-    bluetoothctl info "$addr" 2>/dev/null | grep -q '^[[:space:]]*Paired: yes' && { result=0; break; }
+    timeout 5 bluetoothctl info "$addr" 2>/dev/null | grep -q '^[[:space:]]*Paired: yes' && { result=0; break; }
   fi
   if grep -v "InProgress" <<<"$seen" | grep -qE "Failed to pair|AuthenticationFailed|AuthenticationCanceled|AuthenticationRejected|AuthenticationTimeout"; then result=2; break; fi
 done

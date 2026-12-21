@@ -130,6 +130,9 @@ const scenarios = {
     expect(await hasScript(), "no pairing script on Linux");
     expect(await js(`document.querySelector(".ble-failure .command code")?.textContent`) === "bash ~/Downloads/pair-linux.sh", "command");
     expect(await focused() === "Try again", "focus is on " + await focused());
+    expect(await js(`document.activeElement.getAttribute("aria-describedby") === "ble-failure-why"`), "Try again is not described by the reason");
+    // the live region is filled after it is drawn, so screen readers speak it
+    expect(await until(`/^Couldn't connect to Demo device\\. The device may need pairing.* bash ~\\/Downloads\\/pair-linux\\.sh$/.test(document.querySelector('.ble-failure [role="status"]')?.textContent ?? "")`, 2000), "the live region never said why: " + await js(`document.querySelector('.ble-failure [role="status"]')?.textContent`));
   },
   async "paired after the script: Try again connects"() {
     await open("linux", { notifyFails: 1 }); await click("Bluetooth"); await failureCard();

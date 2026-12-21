@@ -63,7 +63,9 @@ const url = `http://127.0.0.1:${server.address().port}/`;
 const freePort = () => new Promise(r => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => r(port)); }); });
 const profile = mkdtempSync(join(tmpdir(), "pdl-hw-")), cdpPort = await freePort();
 const chrome = spawn(chromePath, [...(process.env.HW_HEADLESS ? ["--headless=new"] : []), "--enable-features=WebBluetooth", "--no-first-run", "--no-default-browser-check",
-  "--remote-debugging-port=" + cdpPort, "--user-data-dir=" + profile, "--window-size=1100,800", "about:blank"], { stdio: "ignore" });
+  "--remote-debugging-port=" + cdpPort, "--user-data-dir=" + profile, "--window-size=1100,800", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+const chromeSaid = [];   // Chrome's last error lines, shown when a step fails (a crash says why here)
+chrome.stderr.on("data", d => { for (const l of String(d).split("\n")) if (/FATAL|ERROR|Check failed|bluetooth/i.test(l)) { chromeSaid.push(l.slice(0, 300)); if (chromeSaid.length > 12) chromeSaid.shift(); } });
 async function stop(code) {
   server.close();
   if (chrome.exitCode === null) { const gone = new Promise(r => chrome.once("exit", r)); chrome.kill(); await Promise.race([gone, sleep(3000)]); }
@@ -74,8 +76,11 @@ let wsUrl;
 for (let i = 0; i < 100 && !wsUrl; i++) { try { wsUrl = (await (await fetch(`http://127.0.0.1:${cdpPort}/json`)).json()).find(t => t.type === "page")?.webSocketDebuggerUrl; } catch {} if (!wsUrl) await sleep(150); }
 if (!wsUrl) { console.error("test:hardware: Chrome did not start."); await stop(1); }
 const ws = new WebSocket(wsUrl); await new Promise(r => ws.addEventListener("open", r));
-let id = 0, pageErrors = [];
+let id = 0, pageErrors = [], gone = null;   // gone: why Chrome can no longer be driven (it crashed or quit)
 const waiting = new Map();
+const lost = why => { gone ??= why; for (const r of waiting.values()) r({ error: { message: gone } }); waiting.clear(); };
+chrome.once("exit", (code, signal) => lost(`Chrome ended (${signal ?? "exit " + code}); a crash report may be in /var/crash`));
+ws.addEventListener("close", () => lost("Chrome's debugging connection closed"));
 ws.addEventListener("message", e => {
   const m = JSON.parse(e.data);
   if (m.method === "Runtime.exceptionThrown") pageErrors.push("uncaught: " + (m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text).split("\n")[0]);
@@ -86,8 +91,8 @@ ws.addEventListener("message", e => {
   }
   if (m.id && waiting.has(m.id)) { waiting.get(m.id)(m); waiting.delete(m.id); }
 });
-const cdp = (method, params = {}) => new Promise(r => { const n = ++id; waiting.set(n, r); ws.send(JSON.stringify({ id: n, method, params })); });
-const js = async expr => (await cdp("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true, userGesture: true })).result?.result?.value;
+const cdp = (method, params = {}) => new Promise(r => { if (gone) { r({ error: { message: gone } }); return; } const n = ++id; waiting.set(n, r); ws.send(JSON.stringify({ id: n, method, params })); });
+const js = async expr => { const m = await cdp("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true, userGesture: true }); if (gone) throw new Error(gone); return m.result?.result?.value; };
 const until = async (expr, ms) => { const t = Date.now(); while (Date.now() - t < ms) { if (await js(expr)) return true; await sleep(200); } return false; };
 await cdp("Runtime.enable"); await cdp("Page.enable"); await cdp("DeviceAccess.enable");
 
@@ -162,16 +167,18 @@ for (const [title, run] of Object.entries(steps)) {
   if (only.length && !only.some(o => title.includes(o))) continue;
   ran++; pageErrors = []; const t = Date.now(), before = restarts();
   try {
-    const note = await run(); name ??= info().name;
+    let limit; const note = await Promise.race([run(), new Promise((_, no) => { limit = setTimeout(() => no(new Error("took over 3 minutes")), 180000); })]).finally(() => clearTimeout(limit));
+    name ??= info().name;
     if (restarts() !== before) throw new Error(`bluetoothd crashed or restarted (${before} -> ${restarts()}); see journalctl -u bluetooth`);
     if (pageErrors.length) throw new Error(pageErrors.join("; "));
     console.log(`ok   ${title} (${((Date.now() - t) / 1000).toFixed(1)} s)${note ? "\n     " + note : ""}`);
   } catch (e) {
     failed++; console.log(`FAIL ${title} (${((Date.now() - t) / 1000).toFixed(1)} s)\n     ${e.message.split("\n").join("\n     ")}`);
+    if (gone && chromeSaid.length) console.log("     Chrome said:\n       " + chromeSaid.join("\n       "));
     break;   // each step builds on the one before
   }
 }
-await disconnectIfConnected();
+if (!gone) await disconnectIfConnected();
 const end = info();
 console.log(`${failed ? "test:hardware: failed" : `test:hardware: all ${ran} steps passed`}. The device is ${end.paired ? "paired" : "NOT paired"} with this computer; bluetoothd ${restarts() === crashBefore ? "never restarted" : "RESTARTED"}.`);
 await stop(failed ? 1 : 0);

@@ -1,9 +1,10 @@
 """Run a command in a pseudo-terminal, as a person in a terminal would, and answer it step by step.
    python3 drive.py STEPS_JSON COMMAND [ARGS...]
 STEPS_JSON is a list of {"expect": regex} (wait until the output shows it, 15 s at most), {"send": text} (type it;
-escapes like \\r and \\x1b work) and {"sleep": seconds}. Prints one JSON line: exit code, the output with escapes
+escapes like \\r and \\x1b work), {"sleep": seconds} and {"signal": "HUP"} (to the whole process group, as when the
+terminal window is closed). Prints one JSON line: exit code, the output with escapes
 removed and each carriage return as a new line, and which expect failed, if one did."""
-import json, os, pty, re, select, struct, sys, time, fcntl, termios
+import json, os, pty, re, select, signal, struct, sys, time, fcntl, termios
 
 steps = json.loads(sys.argv[1])
 pid, fd = pty.fork()
@@ -54,6 +55,8 @@ for step in steps:
         os.write(fd, step["send"].encode().decode("unicode_escape").encode("latin-1"))
     elif "sleep" in step:
         read(step["sleep"])
+    elif "signal" in step:
+        os.killpg(pid, getattr(signal, "SIG" + step["signal"]))
 
 status = None
 end = time.time() + 15
@@ -63,6 +66,6 @@ while time.time() < end:
     if done:
         status = os.waitstatus_to_exitcode(st); break
 if status is None:
-    os.kill(pid, 9); os.waitpid(pid, 0); status = "hung"
+    os.killpg(pid, 9); os.waitpid(pid, 0); status = "hung"   # the whole group: the fake bluetoothctl too
 read(0.2)
 print(json.dumps({"exit": status, "out": text(), "failed": failed}))

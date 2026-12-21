@@ -11,9 +11,14 @@
     failure: { name: string | null; text: string; pairScript?: boolean }; log: { at: number; text: string }[];
     onretry: () => void; onchoose: () => void; onback: () => void; onpairscript: () => void;
   } = $props();
-  let retryButton = $state<HTMLButtonElement>(), copied = $state(false), commandEl = $state<HTMLElement>();
+  // spoken: the live region starts empty and is filled a moment later, since many screen readers skip what a new region holds at first
+  let retryButton = $state<HTMLButtonElement>(), copied = $state(false), commandEl = $state<HTMLElement>(), spoken = $state(false);
   let copiedTimer: ReturnType<typeof setTimeout> | undefined;
-  onMount(() => { tick().then(() => retryButton?.focus()); return () => clearTimeout(copiedTimer); });
+  onMount(() => {
+    tick().then(() => retryButton?.focus());
+    const t = setTimeout(() => (spoken = true), 150);
+    return () => { clearTimeout(copiedTimer); clearTimeout(t); };
+  });
 
   async function copy() {
     try { await navigator.clipboard.writeText(PAIRING_COMMAND); }
@@ -32,8 +37,8 @@
   <div class="card ble-failure">
     <h2 id="ble-failure-title">{heading}</h2>
     <!-- the one live region of this screen: the outcome once, then "Copied" -->
-    <div class="visually-hidden" role="status" aria-live="polite" aria-atomic="true">{copied ? "Command copied" : heading + ". " + failure.text + (failure.pairScript ? " " + PAIRING_COMMAND : "")}</div>
-    <p>{failure.text}</p>
+    <div class="visually-hidden" role="status" aria-live="polite" aria-atomic="true">{copied ? "Command copied" : !spoken ? "" : heading + ". " + failure.text + (failure.pairScript ? " " + PAIRING_COMMAND : "")}</div>
+    <p id="ble-failure-why">{failure.text}</p>
     {#if failure.pairScript}
       <div class="pair-script">
         <button class="btn btn--tinted" type="button" onclick={onpairscript}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M4 19h16"/></svg>Download pairing script</button>
@@ -47,7 +52,7 @@
       </div>
     {/if}
     <div class="choices">
-      <button class="btn btn--prominent" type="button" bind:this={retryButton} onclick={onretry}>{RECOVERY_ACTIONS.primary}</button>
+      <button class="btn btn--prominent" type="button" bind:this={retryButton} aria-describedby="ble-failure-why" onclick={onretry}>{RECOVERY_ACTIONS.primary}</button>
       <button class="btn btn--tinted" type="button" onclick={onchoose}>{RECOVERY_ACTIONS.secondary}</button>
       <button class="btn btn--quiet" type="button" onclick={onback}>Back</button>
     </div>

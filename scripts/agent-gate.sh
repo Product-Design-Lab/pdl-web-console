@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Stop hook for AI agents (.claude/settings.json): before an agent ends its turn,
 # the page must build, type-check, pass the tests (the pairing script's included), start, and
-# get through its connection flows with a simulated device (e2e). Runs only when src/, static/ or
-# scripts/ differ from the last state that passed, so a turn that only answers a
+# get through its connection flows with a simulated device (e2e). Runs only when src/, static/,
+# scripts/ or tests/ differ from the last state that passed, so a turn that only answers a
 # question costs nothing. About a minute when it runs. On failure it exits 2 and the agent is shown the output.
 set -u
 cd "$(dirname "$0")/.." || exit 0

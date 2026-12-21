@@ -7,14 +7,14 @@
 import test from "node:test";
 import assert from "node:assert";
 import { execFile } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const root = new URL("..", import.meta.url).pathname;
 const script = join(root, "src", "lib", "pair-linux.sh"), fake = join(root, "tests", "pair-script"), drive = join(fake, "drive.py");
 const DEV = "AA:BB:CC:DD:EE:01";
-type Step = { expect: string; timeout?: number } | { send: string } | { sleep: number };
+type Step = { expect: string; timeout?: number } | { send: string } | { sleep: number } | { signal: "HUP" };
 type Run = { exit: number | "hung"; out: string; failed: string | null; log: string[] };
 
 function run(scenario: string, steps: Step[], how: { args?: string[]; shell?: string; command?: string[] } = {}): Promise<Run> {
@@ -22,9 +22,11 @@ function run(scenario: string, steps: Step[], how: { args?: string[]; shell?: st
   const env = { ...process.env, PATH: fake + ":" + process.env.PATH, FAKE_SCENARIO: scenario, FAKE_STATE: state, PAIR_LINUX_WAIT: "4", LANG: "C.UTF-8", LC_ALL: "C.UTF-8" };
   const command = how.command ?? (how.shell ? ["bash", "-c", how.shell.replace("SCRIPT", script)] : ["bash", script, ...(how.args ?? [])]);
   return new Promise((ok, bad) => execFile("python3", [drive, JSON.stringify(steps), ...command], { env, maxBuffer: 1 << 24 }, (err, stdout) => {
+    const log = existsSync(join(state, "log")) ? readFileSync(join(state, "log"), "utf8").trim().split("\n") : [];
+    rmSync(state, { recursive: true, force: true });
     if (err && !stdout) { bad(err); return; }
     const r = JSON.parse(stdout.trim().split("\n").pop()!) as Run;
-    r.log = existsSync(join(state, "log")) ? readFileSync(join(state, "log"), "utf8").trim().split("\n") : [];
+    r.log = log;
     ok(r);
   }));
 }
@@ -135,6 +137,19 @@ test("the Linux pairing script", { skip: linux ? false : "the pairing script is 
     t.test("Ctrl+C while the passkey is asked: exit 130, asks nothing more, and bluetoothctl is still closed the safe way", async () => {
       const r = await run("found", [{ expect: "Test device" }, { send: "\\x1b[B\\r" }, { expect: "Passkey for the device" }, { send: "12\\x03" }]);
       assert.equal(r.exit, 130); assert.doesNotMatch(r.out, /Press Enter/); closedCleanly(r);
+    }),
+    t.test("the terminal window closed while the passkey is asked: bluetoothctl outlives the hangup and is closed the safe way", async () => {
+      const r = await run("found", [{ expect: "Test device" }, { send: "\\x1b[B\\r" }, { expect: "Passkey for the device" }, { sleep: 0.5 }, { signal: "HUP" }]);
+      assert.equal(r.exit, 130); closedCleanly(r);
+    }),
+    t.test("a passkey that is not digits is asked again", async () => {
+      const r = await run("found", [{ expect: "Test device" }, { send: "\\x1b[B\\r" }, { expect: "Passkey for the device \\(digits\\): " }, { sleep: 1 }, { send: "12ab\\r" },
+        { expect: "Digits only, up to 6\\." }, { expect: "Passkey for the device \\(digits\\): " }, { send: "123456\\r" }, ...close]);
+      paired(r);
+    }),
+    t.test("Enter at the end does not stop a program that ran the script (only the terminal's own shell is closed)", async () => {
+      const r = await run("display", [{ expect: "Press Enter to close the terminal" }, { send: "\\r" }, { expect: "WRAPPER GOES ON" }], { shell: `sh -c 'bash SCRIPT ${DEV}; echo WRAPPER GOES ON'; true` });
+      assert.equal(r.failed, null, r.out.slice(-400));
     }),
     t.test("Bluetooth switched off: turns it on and carries on", async () => {
       const r = await run("powered-off", [{ expect: "Turning Bluetooth on…" }, { expect: "Test device" }, { send: "q" }, ...close]);
