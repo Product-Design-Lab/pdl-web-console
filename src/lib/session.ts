@@ -11,8 +11,8 @@ export function statusView(status: Status, transport: Transport): { label: strin
   switch (status) {
     case "connected": return { label: "Connected", mark: "" };   // the Bluetooth or USB symbol next to it says how
     case "connecting": return { label: "Connecting…", mark: "…" };
-    case "lost": return { label: "Connection lost", mark: "!" };
-    case "replay": return { label: "Replay", mark: "▶" };
+    case "lost": return { label: "Connection lost", mark: "" };   // the red symbol and the words say it; a "!" would only repeat them
+    case "replay": return { label: "Replay", mark: "" };   // a drawn play symbol stands in for the mark
     default: return { label: "Not connected", mark: "–" };
   }
 }
@@ -53,11 +53,12 @@ export function connectionDetails(d: DetailInput): [string, string][] {
 
 /** What the device itself reports (Device Information service), one labelled row each, so it is clear none of it is
  *  built into the page. The name comes from Bluetooth or the port, the rest from the device. */
-export function deviceRows(info: { manufacturer?: string; model?: string; firmware?: string }, name: string): [string, string][] {
+export function deviceRows(info: { manufacturer?: string; model?: string; serial?: string; firmware?: string }, name: string): [string, string][] {
   const rows: [string, string][] = [];
   if (name) rows.push(["Name", name]);
   if (info.manufacturer) rows.push(["Manufacturer", info.manufacturer]);
   if (info.model) rows.push(["Model", info.model]);
+  if (info.serial) rows.push(["Serial number", info.serial]);
   if (info.firmware) rows.push(["Firmware", info.firmware.replace(/^firmware\s+/i, "")]);
   return rows;
 }

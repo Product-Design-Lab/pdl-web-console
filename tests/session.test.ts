@@ -5,10 +5,10 @@ import { statusView, SAVE_CHOICES, THEME_CHOICES, savedMessage, connectionDetail
 test("status says what it is in words and with a mark that is not a colour", () => {
   assert.deepEqual(statusView("connected", "ble"), { label: "Connected", mark: "" });
   assert.deepEqual(statusView("connected", "usb"), { label: "Connected", mark: "" });
-  assert.equal(statusView("lost", "ble").mark, "!");
+  assert.equal(statusView("lost", "ble").mark, "");   // red symbol plus the words, no extra "!"
   assert.equal(statusView("idle", null).label, "Not connected");
   const marks = (["idle", "connecting", "connected", "lost", "replay"] as const).map(s => statusView(s, "ble").mark);
-  assert.equal(new Set(marks.filter(Boolean)).size, 4);   // every state except connected has its own mark
+  assert.equal(new Set(marks.filter(Boolean)).size, 2);   // idle and connecting have their own mark; connected, lost and replay show a drawn symbol (and lost is in words, in red)
 });
 test("save choices carry the required names, and both announce success", () => {
   assert.deepEqual(SAVE_CHOICES.map(c => c.label), ["Save recording as .cast", "Save plain-text transcript"]);

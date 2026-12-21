@@ -27,10 +27,10 @@ test("phases follow the log", () => {
   assert.equal(phaseText("preparing", "x"), "Preparing the console…");
   assert.equal(phaseText("connected", "x"), "Connected");
 });
-test("failure recovery offers Try Again first, then Choose Another Device", () => {
+test("failure recovery offers Try again first, then Choose another device", () => {
   assert.equal(recoveryHeading("Probe 7"), "Couldn't Connect to Probe 7");
   assert.equal(recoveryHeading(null), "Couldn't Connect over Bluetooth");
-  assert.deepEqual(RECOVERY_ACTIONS, { primary: "Try Again", secondary: "Choose Another Device" });
+  assert.deepEqual(RECOVERY_ACTIONS, { primary: "Try again", secondary: "Choose another device" });
 });
 test("the live message does not depend on the timer and changes only with phase, help or outcome", () => {
   const base = { busy: true, phase: "preparing" as const, name: "Probe 7", hint: "", failure: null };
@@ -49,9 +49,9 @@ test("the progress view hides the timer from assistive technology and holds no l
   const p = readFileSync(new URL("../src/lib/components/ConnectProgress.svelte", import.meta.url), "utf8");
   assert.match(p, /<span class="elapsed" aria-hidden="true">/);
   assert.doesNotMatch(p, /aria-live|role="status"/);
-  assert.match(p, /Cancel Connection/);
+  assert.match(p, />Cancel</);
   const log = readFileSync(new URL("../src/lib/components/ConnectLog.svelte", import.meta.url), "utf8");
-  assert.match(log, /<summary>Connection Details<\/summary>/);
+  assert.match(log, /<summary>Connection details<\/summary>/);
   assert.doesNotMatch(log, /aria-live|role="status"/);
   const card = readFileSync(new URL("../src/lib/components/ConnectCard.svelte", import.meta.url), "utf8");
   assert.equal((card.match(/aria-live="polite"/g) ?? []).length, 1);
@@ -75,7 +75,7 @@ test("the connect card has three buttons, Bluetooth, USB cable and Replay, and t
   assert.match(card, />Bluetooth<\/button>/);
   assert.match(card, />USB cable<\/button>/);
   assert.match(card, /for="replay-file">Replay<\/label>/);
-  assert.match(card, /\+ Add a device…/);
+  assert.match(card, /<\/svg>Add a device<\/button>/);
   assert.doesNotMatch(card, /bleDialog|aria-labelledby="ble-title"|pick in list|Scan for/);
   const items = card.slice(card.indexOf('<ul class="devices"'), card.indexOf("</ul>"));
   assert.ok(items.lastIndexOf("add") > items.lastIndexOf("onforget"), "the add row is last");

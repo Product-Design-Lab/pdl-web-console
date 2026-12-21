@@ -48,13 +48,14 @@ test("title bar: 8 px between controls; on a narrow screen words become icons, t
   assert.match(narrow, /\.bar \{ flex-wrap: wrap/);
   assert.match(narrow, /\.save \.label, \.status \.status-text \{ position: absolute/);
 });
-test("Disconnect is a tinted button with an icon and red text, and asks nothing", () => {
-  assert.match(page, /class="btn btn--neutral btn--red" type="button" onclick=\{disconnect\}/);
+test("Disconnect is a quiet button with an icon and red text, and asks nothing", () => {
+  assert.match(page, /class="btn btn--red" type="button" onclick=\{disconnect\}/);   // red text with its icon, no fill: one quiet style in the title bar
   assert.match(css, /\.btn--neutral \{ background: var\(--fill-2\); color: var\(--label\)/);
   assert.match(css, /\.btn--red \{ color: var\(--red-text\)/);
 });
-test("battery is its own menu in the title bar, greyed out when the device does not report it", () => {
-  assert.match(page, /class="menu battery-menu"/);
+test("battery is a plain reading in the title bar (no menu), greyed out when the device does not report it", () => {
+  assert.match(page, /class="btn battery" role="img"/);
+  assert.doesNotMatch(page, /battery-menu/);
   assert.match(page, /class="btn battery-off"/);
   assert.match(css, /\.battery-off \{[^}]*opacity: \.4;/);
 });
@@ -95,3 +96,8 @@ test("the update card's drop area is also its file button, and the page takes a 
   assert.match(page, /dropEffect = takesDroppedFile \? "copy" : "none"/);   // refused, but never opened or downloaded by the browser
 });
 
+test("a lost link greys out the terminal (faded, no colour, no cursor) so the old prompt does not look live", () => {
+  assert.match(page, /dimmed=\{status === "lost"\}/);
+  assert.match(css, /#term\.dimmed \.xterm-screen \{ opacity: \.45; filter: grayscale\(1\); \}/);
+  assert.match(css, /#term\.dimmed \.xterm-cursor-layer/);
+});

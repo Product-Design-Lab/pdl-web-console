@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { rowDetail } from "#lib/history";
   import { tick } from "svelte";
   import type { SerialOptions } from "#lib/links";
   import ConnectProgress from "./ConnectProgress.svelte";
@@ -8,7 +9,7 @@
     downloads: { label: string; href: string }[]; log: { at: number; text: string }[]; failed: boolean;
     failure: { name: string | null; text: string } | null; name: string | null; nowMs: number; startedAt: number; lastLineAt: number;
     attempt: "ble" | "serial"; cancellable: boolean; busy: boolean; oncancel: () => void; canBle: boolean; canSerial: boolean; help: string[];
-    serial: SerialOptions; onble: () => void; onretry: () => void; onrefresh: () => void; known: { name: string; direct: boolean }[];
+    serial: SerialOptions; onble: () => void; onretry: () => void; onrefresh: () => void; known: { name: string; direct: boolean; serial?: string; at: number }[];
     onknown: (i: number) => void; onforget: (i: number) => void; onserial: () => void; replayFile: File | null; onreplay: () => void;
   } = $props();
   let dialog: HTMLDialogElement, listOpen = $state(false), bleButton = $state<HTMLButtonElement>(), usbButton = $state<HTMLButtonElement>(), retryButton = $state<HTMLButtonElement>();
@@ -68,11 +69,11 @@
             <ul class="devices" id="ble-list">
               {#each known as d, i}
                 <li>
-                  <button class="btn device" type="button" onclick={() => useKnown(i)}>{d.name}</button>
-                  <button class="btn btn--quiet" type="button" aria-label={"Forget " + d.name} title="Forget" onclick={() => onforget(i)}>×</button>
+                  <button class="btn device" type="button" onclick={() => useKnown(i)}><span class="device-name">{d.name}</span>{#if rowDetail(d)}<span class="device-meta">{rowDetail(d)}</span>{/if}</button>
+                  <button class="btn btn--quiet" type="button" aria-label={"Forget " + d.name} title="Forget" onclick={() => onforget(i)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
                 </li>
               {/each}
-              <li><button class="btn device add" type="button" onclick={addDevice}>+ Add a device…</button></li>
+              <li><button class="btn device add" type="button" onclick={addDevice}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add a device</button></li>
             </ul>
           {/if}
         </div>

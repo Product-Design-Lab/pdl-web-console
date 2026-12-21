@@ -36,7 +36,6 @@
   let devName = $state("Web Console");
   let devInfo = $state("");
   let devAttrs = $state<DeviceInfo>({});   // what the connected device reports about itself
-  let batteryOpen = $state(false), batteryMenu = $state<HTMLDetailsElement>();
   let titleOpen = $state(false), titleMenu = $state<HTMLDetailsElement>();
   const attrRows = $derived(status === "connected" || status === "lost" ? deviceRows(devAttrs, devName) : []);
   let battery = $state<number | null>(null);
@@ -125,6 +124,7 @@
   function showInfo(info: DeviceInfo) {
     devAttrs = info;
     battery = typeof info.battery === "number" ? info.battery : null;
+    if (info.serial && link instanceof BleLink) remember(localStorage, { id: link.id, name: link.name, serial: info.serial });   // lets two devices of one name be told apart, and merges one device that came back under a new id
   }
 
   /* A shell prints its prompt only when it receives input. If the device says nothing by itself after connecting,
@@ -160,7 +160,7 @@
     }
     if (id !== attemptId) { try { await l.close(); } catch (_) {} return false; }   // it connected after the person cancelled: drop it
     pending = null; cancellable = false;
-    if (l instanceof BleLink) remember(localStorage, { id: l.id, name: l.name });
+    if (l instanceof BleLink) remember(localStorage, { id: l.id, name: l.name, serial: l.info.serial });
     link = l;
     devName = l.name;
     if (resuming) rec.marker("reconnected");
@@ -350,7 +350,7 @@
   /* Escape closes an open menu and returns focus to its button */
   function escapeMenus(e: KeyboardEvent) {
     if (e.key !== "Escape") return;
-    for (const m of [menu, statusMenu, themeMenu, titleMenu, batteryMenu]) {
+    for (const m of [menu, statusMenu, themeMenu, titleMenu]) {
       if (m?.open) { m.open = false; m.querySelector("summary")?.focus(); e.stopPropagation(); }
     }
   }
@@ -373,7 +373,7 @@
     term.setSize({ cols: cast.width, rows: cast.height });
     player = createReplay(cast, { write: t => term.write(t), reset: () => term.reset(), resize: (c, r) => term.setSize({ cols: c, rows: r }), marker: t => { marker = t; } });
     devName = name;
-    devInfo = "Recording · " + formatTime(cast.duration) + (cast.timestamp ? " · " + new Date(cast.timestamp * 1000).toLocaleString() : "");
+    devInfo = "Recording · " + formatTime(cast.duration) + (cast.timestamp ? " · " + new Date(cast.timestamp * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "");
     duration = cast.duration; speed = 1;
     player.seek(0); position = 0;
     play();
@@ -412,7 +412,6 @@
   function outside(e: MouseEvent) {
     if (saveOpen && menu && !menu.contains(e.target as Node)) saveOpen = false;
     if (statusOpen && statusMenu && !statusMenu.contains(e.target as Node)) statusOpen = false;
-    if (batteryOpen && batteryMenu && !batteryMenu.contains(e.target as Node)) batteryOpen = false;
     if (titleOpen && titleMenu && !titleMenu.contains(e.target as Node)) titleOpen = false;
     if (themeOpen && themeMenu && !themeMenu.contains(e.target as Node)) themeOpen = false;
   }
@@ -427,7 +426,7 @@
     {#if attrRows.length > 1}
       <details class="menu title-menu" bind:this={titleMenu} bind:open={titleOpen}>
         <summary><h1>{devName}</h1><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg><span class="visually-hidden">Device information</span></summary>
-        <div class="pop status-pop"><dl class="details">{#each attrRows as [k, v]}<dt>{k}</dt><dd>{v}</dd>{/each}</dl></div>
+        <div class="pop status-pop"><dl class="details">{#each attrRows as [k, v]}<dt>{k}</dt><dd class={{ mono: /firmware|hardware|version|serial/i.test(k) }}>{v}</dd>{/each}</dl></div>
       </details>
     {:else}<h1>{devName}</h1>{/if}
     {#if devInfo}<p>{devInfo}</p>{/if}
@@ -435,10 +434,7 @@
   <div class="actions">
     {#if status === "connected" || status === "lost"}
       {#if battery !== null}
-        <details class="menu battery-menu" bind:this={batteryMenu} bind:open={batteryOpen}>
-          <summary class="btn">{@render batteryIcon()}<span><span class="bat-word">Battery</span>{battery} %</span></summary>
-          <div class="pop status-pop"><dl class="details"><dt>Battery</dt><dd>{battery} %</dd></dl></div>
-        </details>
+        <span class="btn battery" role="img" aria-label="Battery {battery} %" title="Battery {battery} % (the level the device reports)">{@render batteryIcon()}<span aria-hidden="true"><span class="bat-word">Battery</span>{battery} %</span></span>
       {:else}
         <span class="btn battery-off" title="The device does not report a battery level" role="img" aria-label="Battery not reported">{@render batteryIcon()}<span aria-hidden="true" class="bat-word">Battery</span></span>
       {/if}
@@ -475,7 +471,7 @@
       <span class="btn status static" data-state={status}>{@render statusFace()}</span>
     {/if}
     <span class="visually-hidden" role="status" aria-live="polite">{view.label}</span>
-    {#if status === "connected"}<button class="btn btn--neutral btn--red" type="button" onclick={disconnect}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v8M6.4 6.6a8 8 0 1 0 11.2 0"/></svg><span class="disc-word">Disconnect</span></button>{/if}
+    {#if status === "connected"}<button class="btn btn--red" type="button" onclick={disconnect}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v8M6.4 6.6a8 8 0 1 0 11.2 0"/></svg><span class="disc-word">Disconnect</span></button>{/if}
     {#if status === "replay"}<button class="btn" type="button" onclick={closeReplay}>Close replay</button>{/if}
     <details class="menu" bind:this={themeMenu} bind:open={themeOpen}>
       <summary class="btn icon" aria-label="Colour theme" title="Colour theme">
@@ -496,7 +492,7 @@
 {/snippet}
 
 {#snippet statusFace()}
-  {#if view.mark}<span class="mark" aria-hidden="true">{view.mark}</span>{/if}
+  {#if status === "replay"}<svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10-6.5z"/></svg>{:else if view.mark}<span class="mark" aria-hidden="true">{view.mark}</span>{/if}
   {#if transport === "usb"}
     <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8z" /></svg>
   {:else if transport === "ble"}
@@ -522,9 +518,9 @@
 {/if}
 
 <main>
-  <Terminal bind:this={term} theme={THEMES[scheme]} ondata={send} onresize={onResize} inactive={showConnect} />
+  <Terminal bind:this={term} theme={THEMES[scheme]} ondata={send} onresize={onResize} inactive={showConnect} dimmed={status === "lost"} />
   {#if showConnect}
-    <ConnectCard {downloads} {log} {failed} {failure} name={attemptName} {nowMs} {startedAt} {lastLineAt} onretry={retry} attempt={attempt} cancellable={cancellable} busy={status === "connecting"} oncancel={cancel} {canBle} {canSerial} {help} bind:serial bind:replayFile onreplay={startReplay} known={known.map(k => ({ name: k.name, direct: k.direct }))} onknown={i => begin("ble", granted.get(known[i].id) ? { device: granted.get(known[i].id) } : { named: known[i].name })} onforget={i => forget(known[i])} onble={() => begin("ble")} onrefresh={loadKnown} onserial={() => begin("serial")} />
+    <ConnectCard {downloads} {log} {failed} {failure} name={attemptName} {nowMs} {startedAt} {lastLineAt} onretry={retry} attempt={attempt} cancellable={cancellable} busy={status === "connecting"} oncancel={cancel} {canBle} {canSerial} {help} bind:serial bind:replayFile onreplay={startReplay} known={known.map(k => ({ name: k.name, direct: k.direct, serial: k.serial, at: k.at }))} onknown={i => begin("ble", granted.get(known[i].id) ? { device: granted.get(known[i].id) } : { named: known[i].name })} onforget={i => forget(known[i])} onble={() => begin("ble")} onrefresh={loadKnown} onserial={() => begin("serial")} />
   {/if}
   {#if fileOver}
     <div class="drop-layer" aria-hidden="true"><div>Drop to update firmware<span>An update package (.zip) or image (.bin)</span></div></div>

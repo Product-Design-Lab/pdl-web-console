@@ -2,7 +2,7 @@
   import ConnectLog from "./ConnectLog.svelte";
   import { phaseText, elapsedText, type Phase } from "#lib/connect";
   /* A connection attempt: a spinner, what is happening now, how long it has taken, help when it is slow, and Cancel.
-   * The full log is behind "Connection Details". Nothing here is a live region: the screen reader is told about the
+   * The full log is behind "Connection details". Nothing here is a live region: the screen reader is told about the
    * phase by the one region in the connect card, so the running timer is never read out. */
   let { log, nowMs, startedAt, lastLineAt, phase, name, hint, cancellable, oncancel }: {
     log: { at: number; text: string }[]; nowMs: number; startedAt: number; lastLineAt: number; phase: Phase; name: string | null;
@@ -20,6 +20,6 @@
     <span class="elapsed" aria-hidden="true">{elapsedText((nowMs - startedAt) / 1000)}</span>
   </div>
   {#if hint}<p class="help">{hint}</p>{/if}
-  {#if cancellable}<button class="btn btn--tinted" type="button" onclick={oncancel}>Cancel Connection</button>{/if}
+  {#if cancellable}<button class="btn btn--tinted" type="button" onclick={oncancel}>Cancel</button>{/if}
   <ConnectLog {log} {nowMs} {lastLineAt} live />
 </div>

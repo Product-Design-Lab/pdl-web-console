@@ -37,7 +37,7 @@ export function elapsedText(seconds: number): string {
 }
 
 export function recoveryHeading(name: string | null): string { return name ? "Couldn't Connect to " + name : "Couldn't Connect over Bluetooth"; }
-export const RECOVERY_ACTIONS = { primary: "Try Again", secondary: "Choose Another Device" } as const;
+export const RECOVERY_ACTIONS = { primary: "Try again", secondary: "Choose another device" } as const;
 
 /** The one text a screen reader is told about the connect screen. It never contains the running timer, so it changes only
  *  when the phase, the help or the outcome changes. A success is announced by the title bar, not here. */

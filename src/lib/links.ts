@@ -5,7 +5,7 @@
  *   await link.close()             disconnect on purpose
  *   link.onData(bytes)             bytes from the device
  *   link.onClose()                 the link dropped by itself (not after close())
- *   link.onInfo(info)              Bluetooth only: { manufacturer, model, firmware, battery }
+ *   link.onInfo(info)              Bluetooth only: { manufacturer, model, serial, firmware, battery }
  */
 
 import { NOTIFY_STEP, PAIRING_SECONDS } from "./help.ts";
@@ -14,11 +14,11 @@ import { SMP_SERVICE, SMP_CHARACTERISTIC, sameBytes, type SmpPort } from "./smp.
 const NUS_SERVICE = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";   // serial-over-Bluetooth console service
 const NUS_RX = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";        // we write here
 const NUS_TX = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";        // the device notifies here
-const DEVICE_INFO_SERVICE = 0x180a, MANUFACTURER_NAME = 0x2a29, MODEL_NUMBER = 0x2a24, FIRMWARE_REVISION = 0x2a26;
+const DEVICE_INFO_SERVICE = 0x180a, MANUFACTURER_NAME = 0x2a29, MODEL_NUMBER = 0x2a24, SERIAL_NUMBER = 0x2a25, FIRMWARE_REVISION = 0x2a26;
 const BATTERY_SERVICE = 0x180f, BATTERY_LEVEL = 0x2a19;
 const BLE_CHUNK = 20;                                           // safe on every link; Chrome does not report the negotiated size
 
-export interface DeviceInfo { manufacturer?: string; model?: string; firmware?: string; battery?: number }
+export interface DeviceInfo { manufacturer?: string; model?: string; serial?: string; firmware?: string; battery?: number }
 export interface Link {
   name: string;
   onData: (bytes: Uint8Array) => void;
@@ -132,7 +132,7 @@ class BleLink implements Link {
     const text = new TextDecoder();
     try {
       const dis = await server.getPrimaryService(DEVICE_INFO_SERVICE);
-      for (const [key, uuid] of [["manufacturer", MANUFACTURER_NAME], ["model", MODEL_NUMBER], ["firmware", FIRMWARE_REVISION]] as const) {
+      for (const [key, uuid] of [["manufacturer", MANUFACTURER_NAME], ["model", MODEL_NUMBER], ["serial", SERIAL_NUMBER], ["firmware", FIRMWARE_REVISION]] as const) {
         try { this.info[key] = text.decode(await (await dis.getCharacteristic(uuid)).readValue()).replace(/\0+$/, ""); } catch (_) {}
       }
     } catch (_) {}

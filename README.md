@@ -11,8 +11,8 @@ A console for any device over **Bluetooth UART** or **USB serial**, in one HTML 
 | | |
 |---|---|
 | ![The start screen: Bluetooth, USB cable, Replay](docs/images/start.png) | **Three buttons.** **Bluetooth** and **USB cable** connect; **Replay** plays back a saved recording. |
-| ![Remembered devices in a list inside the card](docs/images/bluetooth-list.png) | **Remembered devices.** With none remembered, Bluetooth opens Chrome's own device list straight away (a page cannot restyle it, and devices with no name are left out). Otherwise it opens this list in the same card: × forgets a device and **+ Add a device…** opens Chrome's list. The page remembers the last 8 devices it connected to, in this browser. |
-| ![The connecting screen with a spinner, the phase, the elapsed time and Cancel Connection](docs/images/connecting.png) | **Connecting.** The phase, the elapsed time, help when a step is slow (including pairing help) and **Cancel Connection**, which works at every moment. **Connection Details** holds the timestamped log. A failed attempt says why in plain words and offers **Try Again** and **Choose Another Device**. Screen readers hear phase changes only, never the timer. |
+| ![Remembered devices in a list inside the card](docs/images/bluetooth-list.png) | **Remembered devices.** With none remembered, Bluetooth opens Chrome's own device list straight away (a page cannot restyle it, and devices with no name are left out). Otherwise it opens this list in the same card: × forgets a device and **Add a device** opens Chrome's list. Under each name: the serial number (when the device reports one in Device Information) and when it was last used, so devices with the same name can be told apart. One device that Chrome gave a new id is merged back into one row by its serial number; rows only the page remembers are dropped after 90 days unused. The page remembers the last 8 devices it connected to, in this browser. |
+| ![The connecting screen with a spinner, the phase, the elapsed time and Cancel](docs/images/connecting.png) | **Connecting.** The phase, the elapsed time, help when a step is slow (including pairing help) and **Cancel**, which works at every moment. **Connection details** holds the timestamped log. A failed attempt says why in plain words and offers **Try again** and **Choose another device**. Screen readers hear phase changes only, never the timer. |
 
 **USB cable** first opens a small settings window; the defaults are the common embedded ones (115200 baud, 8 data bits, no parity, 1 stop bit). Bluetooth needs a device with the standard UART console service; it also reads the Device Information and Battery services when the device has them. A device without the console service is refused with a message.
 
@@ -25,7 +25,6 @@ A shell prints its prompt only when it receives input. If the device sends nothi
 | | |
 |---|---|
 | ![The device name opened to show name, manufacturer, model and firmware](docs/images/device-info.png) | **Device information.** The name opens a list of what the device reports about itself (name, manufacturer, model, firmware). Only reported values are shown; a device that reports nothing gets a plain title. |
-| ![The battery menu](docs/images/battery.png) | **Battery.** The level the device reports. Greyed out when it reports none. |
 | ![The connection status panel](docs/images/status.png) | **Status.** The Bluetooth symbol or plug and "Connected". The panel shows transport, device, signal, time connected, last activity and data in (↓) and out (↑); unknown values are left out. |
 | ![The Save menu with the size of each file](docs/images/save.png) | **Save** (after a connection; it stays until the next one starts). The menu shows the size of each file. Saving clears the "(not saved yet)" mark that screen readers hear and shows a short "saved" note. |
 | ![The theme menu: System, Light, Dark, Aubergine](docs/images/theme-menu.png) | **Theme.** System, Light, Dark or Aubergine. |
@@ -35,6 +34,7 @@ A shell prints its prompt only when it receives input. If the device sends nothi
 ### The two save formats
 - **Recording (.cast)** is every byte received and every key typed, with its time, in asciinema's "asciicast v2" format. It replays full-screen programs such as `top` exactly, and any asciicast player can open it.
 - **Plain text (.txt)** is only the device's output with colours and cursor codes removed. Use it to paste into a ticket or an email, or to search and compare. It cannot be replayed.
+
 ## Update the firmware
 
 A device that offers the standard MCUmgr update service (SMP, used by Zephyr and MCUboot devices) gets an **Update** button next to Save. It opens a card over the terminal; the same Bluetooth link carries the update.
@@ -47,7 +47,6 @@ A device that offers the standard MCUmgr update service (SMP, used by Zephyr and
 | ![The new version is running](docs/images/update-done.png) | **Done.** The device restarts, the page connects again, confirms the new image and shows the version now running and the one before. If the device went back to the old version, the card says so; if the link dropped it says nothing was installed and offers **Try again**. After 45 s it says it is still waiting; after 3 minutes it stops, and **Try again** then only connects and checks the version, without sending the image again. |
 
 The page cannot see the link's packet size, so it sends 192 bytes at a time and halves that when the device stops answering. The device checks the image's signature itself; the page only checks that the file is whole.
-
 
 ## Light, dark and small screens
 

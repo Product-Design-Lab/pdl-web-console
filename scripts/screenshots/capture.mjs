@@ -44,7 +44,7 @@ const size = (width, height, mobile = false) => cdp("Emulation.setDeviceMetricsO
 const shot = async file => { const { data } = await cdp("Page.captureScreenshot", { format: "png" }); const buf = Buffer.from(data, "base64"); if (file) writeFileSync(join(images, file), buf); return buf; };
 
 /* a fresh page: theme and remembered devices set before it starts */
-const HISTORY = [{ id: "demo-1", name: "Demo device", at: Date.now() - 3600e3 }, { id: "demo-2", name: "Unit 0042", at: Date.now() - 86400e3 }];
+const HISTORY = [{ id: "demo-1", name: "Demo device", at: Date.now() - 3600e3, serial: "D1-0007" }, { id: "demo-3", name: "Demo device", at: Date.now() - 2 * 86400e3, serial: "D1-0012" }, { id: "demo-2", name: "Unit 0042", at: Date.now() - 86400e3 }];   // two of one name, told apart by serial number
 async function open({ theme = "light", history = [], w = 1000, h = 620, delay = 400 } = {}) {
   await size(w, h);
   await cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: theme === "dark" || theme === "aubergine" ? "dark" : "light" }] });
@@ -80,7 +80,6 @@ await open({ delay: 4000 }); await click(text("Bluetooth")); await until("docume
 
 await open(); await connect(); await type("help"); await type("battery"); await shot("connected.png");
 await click(menu("Demo device")); await shot("device-info.png"); await click(menu("Demo device"));
-await click(menu("Battery")); await shot("battery.png"); await click(menu("Battery"));
 await click(menu("Connected")); await shot("status.png"); await click(menu("Connected"));
 await click(menu("Save")); await shot("save.png"); await click(menu("Save"));
 await click(menu("Colour theme")); await shot("theme-menu.png"); await click(menu("Colour theme"));
@@ -94,6 +93,7 @@ execFileSync("python3", [join(here, "compose.py"), join(images, "themes.png"), "
 
 /* a phone-sized window: the touch keys appear */
 await open({ w: 390, h: 760 }); await connect(); await type("version"); await shot("phone.png");
+
 /* firmware update: the card in its main states (a made-up image with a valid header and signature area) */
 const image = `(() => { const n = 60000, d = new Uint8Array(n); d.set([0x3d, 0xb8, 0xf3, 0x96]); d[8] = 32; d[20] = 1; d[21] = 3; new DataView(d.buffer).setUint32(12, n - 36, true); d.set([7, 0x69, 4, 0], n - 4); return d; })()`;
 await open(); await connect(); await click(text("Update")); await shot("update-choose.png");
@@ -102,7 +102,6 @@ await until("document.querySelector('.update-layer')?.textContent.includes('Inst
 await js("window.__smpDelay = 50; true"); await click(text("Install"));
 await until("document.querySelector('.update-layer')?.textContent.includes('left')", "sending", 20000); await shot("update-sending.png");
 await until("document.querySelector('.update-layer')?.textContent.includes('Now running')", "done", 30000); await sleep(250); await shot("update-done.png");
-
 
 /* replay of a saved recording */
 const cast = ['{"version":2,"width":80,"height":24,"timestamp":1767225600}', ...[[0.3, "demo> "], [0.9, "help"], [1.2, "\r\nCommands:\r\n  help      this list\r\n  version   firmware and build\r\n  battery   charge level\r\n"], [1.4, "demo> "], [2.4, "battery"], [2.7, "\r\nBattery: 87 %\r\ndemo> "]].map(([t, d]) => JSON.stringify([t, "o", d]))].join("\n") + "\n";

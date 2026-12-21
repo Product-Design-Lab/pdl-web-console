@@ -5,7 +5,7 @@
   import "@xterm/xterm/css/xterm.css";
   import { terminalReading } from "#lib/session";
 
-  let { theme, ondata, onresize, inactive = false }: { theme: Record<string, string>; ondata: (d: string) => void; onresize: (s: { cols: number; rows: number }) => void; inactive?: boolean } = $props();   // inactive: hidden behind the connect card, so not reachable by keyboard or screen reader
+  let { theme, ondata, onresize, inactive = false, dimmed = false }: { theme: Record<string, string>; ondata: (d: string) => void; onresize: (s: { cols: number; rows: number }) => void; inactive?: boolean; dimmed?: boolean } = $props();   // dimmed: the link is lost, so what is on screen is history, not a live prompt   // inactive: hidden behind the connect card, so not reachable by keyboard or screen reader
   let el: HTMLDivElement;
   let term: Terminal;
   const fitAddon = new FitAddon();
@@ -51,4 +51,4 @@
   $effect(() => { if (term) term.options.theme = theme; });
 </script>
 
-<div id="term" class={{ fixed }} bind:this={el} inert={inactive} aria-hidden={inactive}></div>
+<div id="term" class={{ fixed, dimmed }} bind:this={el} inert={inactive} aria-hidden={inactive}></div>
