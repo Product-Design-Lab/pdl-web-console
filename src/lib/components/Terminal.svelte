@@ -25,7 +25,7 @@
 
   onMount(() => {
     const family = () => getComputedStyle(document.documentElement).getPropertyValue("--font-console").trim();   // one font list for the whole page (app.css)
-    term = new Terminal({ fontFamily: family(), fontSize: 14, lineHeight: 1.35, letterSpacing: 0, cursorBlink: true, scrollback: 10000, theme, screenReaderMode: true });
+    term = new Terminal({ fontFamily: family(), fontSize: 14, lineHeight: 1.35, letterSpacing: 0, cursorBlink: true, scrollback: 10000, theme, screenReaderMode: true, windowOptions: { getWinSizeChars: true } });   // answers a shell asking for the window size (ESC [18t), so a full-screen program fits
     term.loadAddon(fitAddon);
     term.open(el);
     term.onData(d => ondata(d));

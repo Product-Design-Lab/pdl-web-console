@@ -10,13 +10,15 @@
   import UpdateCard from "#lib/components/UpdateCard.svelte";
   import BleFailure from "#lib/components/BleFailure.svelte";
   import { readUpdate, forDevice, type UpdateImage } from "#lib/updatepkg";
+  import { readLegacyPackage, legacyInstall, legacyReset, StaleSessionError, LegacyRefusedError, type LegacyPackage } from "#lib/legacydfu";
+  import { serialInstall, NoBootloaderError } from "#lib/serialdfu";
   import { isBusy, takesFile, ProgressMeter, errorState, revertedState, type UpdateState } from "#lib/updatecard";
   import { SmpClient } from "#lib/smp";
   import { listImages } from "#lib/ota";
   import { send as sendUpdate, awaitReturn, check as checkUpdate, RefusedError, NoRestartError, type UpdateHooks, type Progress, type Sent } from "#lib/update";
   import { parseCast, createReplay, formatTime } from "#lib/replay";
   import { barsFor, SIGNAL_MAX_AGE_S } from "#lib/signal";
-  import { failedWhilePairing, pairingText, isDesktopLinux, browserLinks, linkFailed, LINUX_LINK_TEXT } from "#lib/help";
+  import { failedWhilePairing, pairingText, isDesktopLinux, disconnectCommand, browserLinks, linkFailed, LINUX_LINK_TEXT } from "#lib/help";
   import pairTemplate from "../lib/pair-linux.sh?raw";
   import { statusView, SAVE_CHOICES, THEME_CHOICES, savedMessage, connectionDetails, deviceRows, formatBytes, type Status, type Transport } from "#lib/session";
   import { loadHistory, remember, forgetEntry, mergeKnown, type KnownEntry } from "#lib/history";
@@ -35,6 +37,7 @@
 
   let status = $state<Status>("idle");
   let upd = $state<UpdateState | null>(null);   // the firmware update card, when one is open
+  let legacyDropExpected = $state(false);   // a device in update mode leaves the link when it resets or starts its new firmware
   let devName = $state("Web Console");
   let devInfo = $state("");
   let devAttrs = $state<DeviceInfo>({});   // what the connected device reports about itself
@@ -55,6 +58,7 @@
   let failed = $state(false);        // the last attempt failed: keep its log visible on the start screen
   let nowMs = $state(performance.now());
   let attemptName = $state<string | null>(null);                            // the device being connected, once known
+  let linger = $state<string | null>(null);   // after Disconnect on Linux: the command that ends the Bluetooth link Chrome leaves open
   let failure = $state<{ name: string | null; text: string; pairScript?: boolean } | null>(null);   // a Bluetooth attempt that failed: shown with Try Again
   let retryLink = $state.raw<BleLink | null>(null);
   let startedAt = $state(0), lastLineAt = $state(0);
@@ -97,7 +101,7 @@
   const view = $derived(statusView(status, transport));
   const details = $derived(connectionDetails({ transport, name: devName, signalDbm: signalNow, connectedAt, lastActivityAt, bytesIn, bytesOut, now: clock }));
   const showConnect = $derived(status === "idle" || status === "connecting");
-  const dropped = $derived(status === "lost" && !isBusy(upd));
+  const dropped = $derived(status === "lost" && !isBusy(upd) && !legacyDropExpected);   // a device leaving update mode to start its new firmware is not a lost connection
   const showKeys = $derived(status === "connected" && (matchMedia("(pointer: coarse)").matches || width <= 700));
   const canBle = !!navigator.bluetooth, canSerial = !!navigator.serial;
 
@@ -116,7 +120,7 @@
 
   /* ---- terminal ---- */
   function send(text: string) {
-    if (!link || status !== "connected") return;
+    if (!link || status !== "connected" || (updRunning && link instanceof SerialLink)) return;   // keystrokes would land in the middle of a serial update
     rec.input(text); unsaved = true; bytesOut += text.length; lastActivityAt = Date.now();
     link.write(encoder.encode(text)).catch(e => note("Could not send: " + e.message));
   }
@@ -150,7 +154,7 @@
     l.onInfo = showInfo;
     l.onClose = () => {   // a USB unplug can report twice (the port event and the read loop): the second is ignored
       if (link !== l || (status !== "connected" && status !== "connecting")) return;
-      rec.marker("connection lost"); if (isBusy(upd)) { setStatus("lost"); return; } noticeText = "The connection was lost. The device may be off or out of range."; setStatus("lost");
+      rec.marker("connection lost"); noticeText = "The connection was lost. The device may be off or out of range."; setStatus("lost");   // the banner waits while an update is busy or the device was expected to leave (dropped)
     };
     pending = l; cancellable = true;
     try { await l.open(); }
@@ -169,6 +173,7 @@
     canSave = true;
     logLine("Connected."); logStop();
     setStatus("connected");
+    if (l instanceof BleLink && l.updateMode) { if (!upd) startUpdate(); return true; }   // no console: the device waits for an update
     wakeIfSilent(l);
     return true;
   }
@@ -187,7 +192,7 @@
   async function begin(kind: "ble" | "serial", opts: { device?: BleLink; named?: string } = {}) {
     let l: Link;
     const id = ++attemptId;
-    attempt = kind; logStart(); setStatus("connecting"); help = [];
+    attempt = kind; linger = null; logStart(); setStatus("connecting"); help = [];
     if (!opts.device) logLine(kind === "ble" ? "Waiting for you to choose a device in the browser's window…" : "Waiting for you to choose a port in the browser's window…");
     try {   // no confirm() before the picker: the browser only opens it shortly after the click
       l = opts.device ?? (opts.named ? await BleLink.pickNamed(opts.named) : kind === "ble" ? await BleLink.pick() : await SerialLink.pick({ ...serial }));
@@ -232,6 +237,7 @@
   async function disconnect() {
     const l = link; if (!l) return;
     rec.marker("disconnected");
+    if (l instanceof BleLink && isDesktopLinux(navigator.userAgent)) linger = disconnectCommand(l.name);
     link = null; term.reset(); setStatus("idle"); loadKnown();   // back to the start screen; the recording stays until the next connection, so Save still works
     try { await l.close(); } catch (_) {}
   }
@@ -249,10 +255,16 @@
   /* ---- firmware update (standard SMP service, same Bluetooth link) ---- */
   let updFiles: UpdateImage[] = [];
   let updAbort: AbortController | null = null;
-  const canUpdate = $derived(status === "connected" && !!link?.canUpdate && !upd);
+  const canUpdate = $derived(status === "connected" && (!!link?.canUpdate || link instanceof SerialLink) && !upd);   // over USB the page cannot tell an update mode from a console: the update itself finds out
   const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
   function startUpdate() { updFiles = []; upd = { kind: "choose" }; }
-  function closeUpdate() { if (isBusy(upd)) return; upd = null; updFiles = []; term?.focus(); }
+  function closeUpdate() {
+    if (isBusy(upd)) return;
+    upd = null; updFiles = []; updLegacy = null;
+    const l = link;
+    if ((l instanceof BleLink && l.updateMode) || legacyDropExpected) { link = null; legacyDropExpected = false; term.reset(); setStatus("idle"); loadKnown(); l?.close().catch(() => {}); return; }   // nothing to show without a console, or the device left to start its new firmware
+    term?.focus();
+  }
   const sizeOf = (n: number) => formatBytes(n);
   /* A file dragged onto the page: the browser never opens or downloads it. When an update can start (or the card is asking for a file),
      the whole window is the drop target and the file goes to the card; otherwise the drop is refused. Capture phase, so no part of the
@@ -274,9 +286,19 @@
     window.addEventListener("dragover", over, true); window.addEventListener("dragleave", leave, true); window.addEventListener("drop", drop, true);
     return () => { window.removeEventListener("dragover", over, true); window.removeEventListener("dragleave", leave, true); window.removeEventListener("drop", drop, true); };
   });
-  async function chooseImage(files: File[]) {   // an nRF Connect SDK update package (dfu_application.zip), another zip of images, or the image files themselves
+  async function chooseImage(files: File[]) {   // an nRF Connect SDK update package (dfu_application.zip), another zip of images, the image files themselves, or (update mode) a legacy DFU package
+    const read = await Promise.all(files.map(async f => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) })));
+    const legacy = read.length === 1 ? await readLegacyPackage(read[0]).catch((e: Error) => e) : null;
+    if (legacy instanceof Error) { upd = { kind: "error", title: "Not a firmware file", text: legacy.message, action: "choose" }; return; }
+    if (link?.updateMode || link instanceof SerialLink) {
+      if (!legacy) { upd = { kind: "error", title: "Not a firmware file", text: (link instanceof SerialLink ? "Over USB this page takes" : "In its update mode this device takes") + " an update package (.zip) with application.bin and application.dat.", action: "choose" }; return; }
+      updLegacy = legacy;
+      upd = { kind: "ready", name: legacy.name, version: "", size: sizeOf(legacy.app.length), mixed: false };
+      return;
+    }
+    if (legacy) { upd = { kind: "error", title: "Not for this connection", text: "This package is for a device in its update mode. Put the device into its update mode, then connect to it.", action: "choose" }; return; }
     let images: UpdateImage[];
-    try { images = await readUpdate(await Promise.all(files.map(async f => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) })))); }
+    try { images = await readUpdate(read); }
     catch (e) { upd = { kind: "error", title: "Not a firmware file", text: e instanceof Error ? e.message : "This file could not be read.", action: "choose" }; return; }
     updFiles = images;
     const versions = [...new Set(images.map(i => i.info.version))];
@@ -301,6 +323,8 @@
     else upd = { kind: "error", title: "Not connected", text: "Connect to the device and try again.", action: "none" };
   }
   async function runUpdate(from: "send" | "check" = "send") {
+    if (link?.updateMode) return runLegacy();
+    if (link instanceof SerialLink) return runSerial();
     if (updRunning || !link?.smpPort || (from === "send" && !updFiles.length)) return;
     updRunning = true;
     const abort = updAbort = new AbortController();
@@ -333,6 +357,80 @@
         : errorState(e, false);
     }
     finally { updAbort = null; updRunning = false; }
+  }
+
+  /* A device in its bootloader's update mode (legacy DFU): erase, send, check, then it restarts into the new firmware on its own
+     and leaves the link (it comes back as a different device, with its console). A session left open by an update that broke
+     off is reset once: the bootloader restarts in update mode, and the same device is connected again. */
+  let updLegacy: LegacyPackage | null = null;
+  async function runLegacy() {
+    const l = link, pkg = updLegacy;
+    if (updRunning || !(l instanceof BleLink) || !pkg) return;
+    updRunning = true;
+    const abort = updAbort = new AbortController();
+    const meter = new ProgressMeter(Date.now());
+    let phase: "erase" | "send" | "check" | "restart" = "erase", sent = 0;
+    const words = () => (phase === "erase" ? "Clearing the old firmware" : phase === "check" ? "Checking" : phase === "restart" ? "Starting over on the device" : "");
+    const draw = (force = false) => { const m = meter.next(sent, pkg.app.length, Date.now()); if (m || force) upd = { kind: "sending", name: pkg.name, pct: m?.pct ?? Math.floor(100 * sent / pkg.app.length), sent: sizeOf(sent), total: sizeOf(pkg.app.length), left: words() || m?.left || "" }; };
+    const hooks = { progress: (d: number) => { sent = d; draw(); }, phase: (p: "erase" | "send" | "check") => { phase = p; draw(true); }, signal: abort.signal };
+    try {
+      for (let attempt = 0; ; attempt++) {
+        const port = await l.legacyPort();
+        try { await legacyInstall(port, pkg, hooks); break; }
+        catch (e) {
+          if (!(e instanceof StaleSessionError) || attempt) throw e;
+          phase = "restart"; draw(true);
+          legacyDropExpected = true;
+          await legacyReset(port);
+          for (let t = 0; t < 50 && l.device.gatt?.connected; t++) await sleep(100);
+          await sleep(2000);
+          await l.open();
+          legacyDropExpected = false;
+          if (link !== l) throw new Error("The device was disconnected.");
+          setStatus("connected");
+        }
+      }
+      legacyDropExpected = true;   // it restarts into the new firmware and leaves the link
+      rec.marker("firmware sent, device restarting");
+      upd = { kind: "done", version: "", before: null };
+    } catch (e) {
+      legacyDropExpected = false;
+      upd = e instanceof LegacyRefusedError ? { kind: "error", title: "Update refused", text: e.message, action: "retry" }
+        : abort.signal.aborted ? { kind: "error", title: "Update stopped", text: "You stopped it. The device stays in its update mode until an update is sent.", action: "retry" }
+        : errorState(e, false);
+    }
+    finally { updAbort = null; updRunning = false; }
+  }
+
+  /* Over USB: a bootloader in its update mode on this serial port (Nordic's legacy serial DFU). The page cannot tell it from a
+     console beforehand, so the first packet finds out: no answer means no update mode, and nothing more is sent. While it runs
+     the port's bytes go to the update, not the terminal. When the last packet is in, the device checks the image, starts it and
+     leaves the port. An update that broke off cannot go on or start over on the same bootloader run: only a restart into the
+     update mode clears it, so those errors offer no Try again. */
+  const RESTART_UPDATE_MODE = "Restart the device into its update mode, connect to it, then send the update again.";
+  async function runSerial() {
+    const l = link, pkg = updLegacy;
+    if (updRunning || !(l instanceof SerialLink) || !pkg) return;
+    updRunning = true;
+    const abort = updAbort = new AbortController();
+    const meter = new ProgressMeter(Date.now());
+    let phase: "erase" | "send" | "check" = "erase", sent = 0;
+    const words = () => (phase === "erase" ? "Clearing the old firmware" : phase === "check" ? "Checking" : "");
+    const draw = (force = false) => { const m = meter.next(sent, pkg.app.length, Date.now()); if (m || force) upd = { kind: "sending", name: pkg.name, pct: m?.pct ?? Math.floor(100 * sent / pkg.app.length), sent: sizeOf(sent), total: sizeOf(pkg.app.length), left: words() || m?.left || "" }; };
+    const toTerminal = l.onData;
+    const port = { write: (b: Uint8Array) => l.write(b), onData: (_: Uint8Array) => {} };
+    l.onData = b => port.onData(b);
+    try {
+      draw(true);
+      await serialInstall(port, pkg, { progress: d => { sent = d; draw(); }, phase: p => { phase = p; draw(true); }, signal: abort.signal });
+      legacyDropExpected = true;   // it starts its new firmware and leaves the port
+      rec.marker("firmware sent, device restarting");
+      upd = { kind: "done", version: "", before: null };
+    } catch (e) {
+      upd = e instanceof NoBootloaderError ? { kind: "error", title: "Not in update mode", text: e.message, action: "retry" }
+        : { kind: "error", title: "Update stopped", action: "none", text: (abort.signal.aborted ? "You stopped it." : status !== "connected" ? "The USB connection dropped." : e instanceof Error ? e.message : String(e)) + " " + RESTART_UPDATE_MODE };
+    }
+    finally { if (link === l && !legacyDropExpected) l.onData = toTerminal; updAbort = null; updRunning = false; }
   }
 
   /* ---- save ---- */
@@ -532,7 +630,7 @@
     {#if failure && status !== "connecting"}
       <BleFailure {failure} {log} onretry={retry} onchoose={() => begin("ble")} onback={backFromFailure} onpairscript={downloadPairScript} />
     {:else}
-      <ConnectCard {downloads} {log} {failed} name={attemptName} {nowMs} {startedAt} {lastLineAt} attempt={attempt} cancellable={cancellable} busy={status === "connecting"} oncancel={cancel} {canBle} {canSerial} {help} bind:serial bind:replayFile onreplay={startReplay} {focusBluetooth} known={known.map(k => ({ name: k.name, direct: k.direct, serial: k.serial, at: k.at }))} onknown={i => begin("ble", granted.get(known[i].id) ? { device: granted.get(known[i].id) } : { named: known[i].name })} onforget={i => forget(known[i])} onble={() => begin("ble")} onrefresh={loadKnown} onserial={() => begin("serial")} />
+      <ConnectCard {downloads} {log} {failed} name={attemptName} {nowMs} {startedAt} {lastLineAt} attempt={attempt} cancellable={cancellable} busy={status === "connecting"} oncancel={cancel} {canBle} {canSerial} {help} bind:serial bind:replayFile onreplay={startReplay} {focusBluetooth} known={known.map(k => ({ name: k.name, direct: k.direct, serial: k.serial, at: k.at }))} onknown={i => begin("ble", granted.get(known[i].id) ? { device: granted.get(known[i].id) } : { named: known[i].name })} onforget={i => forget(known[i])} onble={() => begin("ble")} onrefresh={loadKnown} onserial={() => begin("serial")} {linger} onlingerclose={() => (linger = null)} />
     {/if}
   {/if}
   {#if fileOver}

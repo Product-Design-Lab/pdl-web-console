@@ -73,4 +73,14 @@ function pairingText(userAgent: string): string {
   return isDesktopLinux(userAgent) ? LINUX_PAIRING_TEXT : PAIRING_TEXT;
 }
 
-export { LINUX_LINK_TEXT, linkFailed, NOTIFY_STEP, PAIRING_SECONDS, PAIRING_TEXT, failedWhilePairing, pairingText, isDesktopLinux, PAIRING_COMMAND, browserLinks, availabilityNotes, describeError, chromiumVersion, MIN_CHROMIUM };
+/** After Disconnect, Chrome on Linux leaves the Bluetooth link up (BlueZ keeps it until told), so the device never sees
+ *  the page leave. The page cannot end it; this command does, for the device of that name only. null: a name a shell
+ *  command cannot hold exactly (none, or with control characters). */
+const LINGER_TEXT = "Linux keeps the Bluetooth link open. To close it:";
+function disconnectCommand(name: string | null | undefined): string | null {
+  if (!name || /[\u0000-\u001f\u007f]/.test(name)) return null;
+  const quoted = "'" + name.replace(/'/g, "'\\''") + "'";
+  return `bluetoothctl devices Connected | while read -r _ a n; do if [ "$n" = ${quoted} ]; then bluetoothctl disconnect "$a"; fi; done`;
+}
+
+export { LINGER_TEXT, disconnectCommand, LINUX_LINK_TEXT, linkFailed, NOTIFY_STEP, PAIRING_SECONDS, PAIRING_TEXT, failedWhilePairing, pairingText, isDesktopLinux, PAIRING_COMMAND, browserLinks, availabilityNotes, describeError, chromiumVersion, MIN_CHROMIUM };

@@ -81,13 +81,16 @@ const waiting = new Map();
 const lost = why => { gone ??= why; for (const r of waiting.values()) r({ error: { message: gone } }); waiting.clear(); };
 chrome.once("exit", (code, signal) => lost(`Chrome ended (${signal ?? "exit " + code}); a crash report may be in /var/crash`));
 ws.addEventListener("close", () => lost("Chrome's debugging connection closed"));
+const answered = new Set();   // Bluetooth lists already answered
 ws.addEventListener("message", e => {
   const m = JSON.parse(e.data);
   if (m.method === "Runtime.exceptionThrown") pageErrors.push("uncaught: " + (m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text).split("\n")[0]);
   if (m.method === "Page.javascriptDialogOpening") cdp("Page.handleJavaScriptDialog", { accept: true });
-  if (m.method === "DeviceAccess.deviceRequestPrompted") {   // Chrome's Bluetooth list: choose the device once it is in it
+  /* Chrome's Bluetooth list: choose the device once it is in it. Chrome repeats the event as more devices appear;
+     choosing again in a list already answered crashed Chrome (SIGTRAP), so each list is answered once. */
+  if (m.method === "DeviceAccess.deviceRequestPrompted" && !answered.has(m.params.id)) {
     const d = m.params.devices.find(d => d.name === name || d.name.includes(ADDR) || d.id === ADDR);
-    if (d) cdp("DeviceAccess.selectPrompt", { id: m.params.id, deviceId: d.id });
+    if (d) { answered.add(m.params.id); cdp("DeviceAccess.selectPrompt", { id: m.params.id, deviceId: d.id }); }
   }
   if (m.id && waiting.has(m.id)) { waiting.get(m.id)(m); waiting.delete(m.id); }
 });

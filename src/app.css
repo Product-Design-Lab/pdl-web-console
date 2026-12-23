@@ -293,7 +293,9 @@ fieldset.choices { margin: 0; border: .5px solid var(--separator); min-width: 19
 /* a failed Bluetooth attempt: its own card; on Linux the pairing script, and the command that runs it with Copy */
 .ble-failure .choices { display: grid; gap: 8px; }
 .pair-script { display: grid; gap: 8px; }
-.command { display: flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 4px 0 12px; border-radius: var(--radius-md); background: var(--fill-2); }
+.linger { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px; }   /* after Disconnect on Linux: the link Chrome leaves open */
+.linger .command { grid-column: 1 / -1; }
+.command { display: flex; align-items: center; gap: 4px; min-height: 44px; padding: 6px 4px 6px 12px; border-radius: var(--radius-md); background: var(--fill-2); }
 .command code { flex: 1; min-width: 0; overflow-wrap: break-word; font: .8125rem/18px var(--font-console); color: var(--label); user-select: all; }
 .command code .word { white-space: nowrap; }   /* the line breaks only between words, never inside the file name */
 .command .btn { flex: none; }

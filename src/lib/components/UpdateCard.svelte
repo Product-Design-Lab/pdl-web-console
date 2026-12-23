@@ -13,8 +13,8 @@
   const note = $derived(view.kind === "ready" && !view.mixed ? versionNote(view.version, view.from) : "");   // same or older than the device's
   const kind = $derived(view.kind);   // the page redraws the card several times a second: focus moves only when the state itself changes
   $effect(() => { kind; tick().then(() => (card?.querySelector<HTMLElement>("[data-main]") ?? card?.querySelector<HTMLElement>("h2"))?.focus()); });
-  const heading = $derived(view.kind === "sending" ? "Sending firmware" : view.kind === "restarting" ? "Restarting" : view.kind === "done" ? "Updated" : view.kind === "error" ? view.title : "Update firmware");
-  const live = $derived(view.kind === "restarting" ? (view.step === "waiting" ? "Waiting for the device to restart" : view.step === "checking" ? "Checking the new version" : "Preparing the new version") : view.kind === "done" ? "Updated to version " + view.version : view.kind === "error" ? view.title + ". " + view.text : "");
+  const heading = $derived(view.kind === "sending" ? "Sending firmware" : view.kind === "restarting" ? "Restarting" : view.kind === "done" ? (view.version ? "Updated" : "Firmware sent") : view.kind === "error" ? view.title : "Update firmware");
+  const live = $derived(view.kind === "restarting" ? (view.step === "waiting" ? "Waiting for the device to restart" : view.step === "checking" ? "Checking the new version" : "Preparing the new version") : view.kind === "done" ? (view.version ? "Updated to version " + view.version : "Firmware sent. The device checks it, then starts it") : view.kind === "error" ? view.title + ". " + view.text : "");
 </script>
 
 <svelte:window onkeydown={key} />
@@ -64,10 +64,12 @@
       {#if restartHint(view.seconds) && view.step === "waiting"}<p class="note">{restartHint(view.seconds)}</p>{/if}
       <div class="choices"><button class="btn btn--quiet" type="button" onclick={onstop}>Stop waiting</button></div>
     {:else if view.kind === "done"}
-      <div class="file">
-        <span class="pair big">{#if view.before}<span>{view.before}</span><span class="arrow" aria-label="to">→</span>{/if}<span class="to">{view.version}</span></span>
-        <span>Now running</span>
-      </div>
+      {#if view.version}
+        <div class="file">
+          <span class="pair big">{#if view.before}<span>{view.before}</span><span class="arrow" aria-label="to">→</span>{/if}<span class="to">{view.version}</span></span>
+          <span>Now running</span>
+        </div>
+      {:else}<p>The device checks it, then starts it.</p>{/if}
       <div class="choices"><button class="btn btn--prominent" type="button" data-main onclick={onclose}>Done</button></div>
     {:else}
       <p>{view.text}</p>

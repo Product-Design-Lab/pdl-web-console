@@ -73,7 +73,42 @@ const behaviour = b => `(() => {
   localStorage.clear();
   const B = ${JSON.stringify(b)}, TX = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
   const g = window.__device.gatt, open = g.connect.bind(g);
-  window.__connects = 0; window.__choosers = 0;
+  window.__connects = 0; window.__choosers = 0; window.__updateMode = !!B.updateMode;
+  /* a USB serial port with a bootloader on it that takes Nordic's legacy serial DFU (B.serial === "bootloader"), or a console
+     that never answers in that protocol (B.serial === "console"). window.__sdfu shows what it got. */
+  if (B.serial) {
+    const sdfu = window.__sdfu = { frames: 0, size: 0, got: 0, stopped: false, typed: "", expected: 1 };
+    let out, buf = [], inFrame = false, esc = false;
+    const answer = () => { const h0 = sdfu.expected << 3; try { out.enqueue(Uint8Array.from([0xc0, h0, 0, 0, (~h0 + 1) & 0xff, 0xc0])); } catch {} /* unplugged */ };
+    const take = f => {
+      if ((f[0] & 7) !== sdfu.expected) { setTimeout(answer, 1); return; }   // thrown away, and acknowledged all the same
+      sdfu.expected = (sdfu.expected + 1) % 8; sdfu.frames++;
+      const len = (f[1] >> 4) | (f[2] << 4), p = f.slice(4, 4 + len), type = p[0];
+      if (type === 3) sdfu.size = p[16] | (p[17] << 8) | (p[18] << 16) | (p[19] << 24);
+      if (type === 4) sdfu.got += p.length - 4;
+      if (type === 5) { sdfu.stopped = true; setTimeout(() => { try { out.close(); } catch {} navigator.serial.dispatchEvent(Object.assign(new Event("disconnect"), {})); }, 300); }
+      setTimeout(answer, window.__sdfuDelay ?? 1);
+    };
+    window.__sdfuUnplug = () => { try { out.close(); } catch {} };
+    const port = new EventTarget();
+    Object.assign(port, {
+      getInfo: () => ({ usbVendorId: 0x1234, usbProductId: 1 }),
+      async open() {
+        port.readable = new ReadableStream({ start(c) { out = c; } });
+        port.writable = new WritableStream({ write(chunk) {
+          if (B.serial === "console") { sdfu.typed += String.fromCharCode(...chunk); return; }
+          for (const b of chunk) {
+            if (b === 0xc0) { if (inFrame && buf.length) take(buf); buf = []; inFrame = true; continue; }
+            if (esc) { buf.push(b === 0xdc ? 0xc0 : 0xdb); esc = false; } else if (b === 0xdb) esc = true; else buf.push(b);
+          }
+        } });
+      },
+      async close() {},
+    });
+    const serial = new EventTarget();
+    Object.assign(serial, { getPorts: async () => [port], requestPort: async () => port });
+    Object.defineProperty(navigator, "serial", { value: serial, configurable: true });
+  }
   const choose = navigator.bluetooth.requestDevice;
   navigator.bluetooth.requestDevice = async o => { window.__choosers++;
     if (B.chooser === "cancel") throw new DOMException("User cancelled the requestDevice() chooser.", "NotFoundError");
@@ -98,14 +133,35 @@ const behaviour = b => `(() => {
   };
 })();`;
 
+/* A legacy DFU package (manifest.json, application.bin, application.dat with the image's CRC-16), stored, not compressed. */
+function legacyPackage(n) {
+  const app = Uint8Array.from({ length: n }, (_, i) => (i * 13 + 5) & 255);
+  let c16 = 0xffff; for (const b of app) { c16 = ((c16 >> 8) & 0xff) | ((c16 << 8) & 0xff00); c16 ^= b; c16 ^= (c16 & 0xff) >> 4; c16 ^= (c16 << 12) & 0xffff; c16 ^= ((c16 & 0xff) << 5) & 0xffff; }
+  const files = { "manifest.json": new TextEncoder().encode(JSON.stringify({ manifest: { application: { bin_file: "application.bin", dat_file: "application.dat" }, dfu_version: 0.5 } })), "application.bin": app, "application.dat": Uint8Array.from([0x52, 0, 255, 255, 255, 255, 255, 255, 1, 0, 0xfe, 0xff, c16 & 255, c16 >> 8]) };
+  const T = Array.from({ length: 256 }, (_, k) => { let c = k; for (let j = 0; j < 8; j++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc = b => { let c = 0xffffffff; for (const x of b) c = T[(c ^ x) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const out = [], cen = [], u16 = (a, x) => a.push(x & 255, (x >> 8) & 255), u32 = (a, x) => { u16(a, x & 0xffff); u16(a, x >>> 16); };
+  for (const [name, d] of Object.entries(files)) {
+    const nb = [...new TextEncoder().encode(name)], off = out.length, c = crc(d);
+    u32(out, 0x04034b50); u16(out, 20); u16(out, 0); u16(out, 0); u32(out, 0); u32(out, c); u32(out, d.length); u32(out, d.length); u16(out, nb.length); u16(out, 0); out.push(...nb, ...d);
+    u32(cen, 0x02014b50); u16(cen, 20); u16(cen, 20); u16(cen, 0); u16(cen, 0); u32(cen, 0); u32(cen, c); u32(cen, d.length); u32(cen, d.length); u16(cen, nb.length); u16(cen, 0); u16(cen, 0); u16(cen, 0); u16(cen, 0); u32(cen, 0); u32(cen, off); cen.push(...nb);
+  }
+  const end = []; u32(end, 0x06054b50); u16(end, 0); u16(end, 0); u16(end, 3); u16(end, 3); u32(end, cen.length); u32(end, out.length); u16(end, 0);
+  return [...out, ...cen, ...end];
+}
+const giveFile = (bytes, name) => js(`(() => { const dt = new DataTransfer(); dt.items.add(new File([new Uint8Array(${JSON.stringify(bytes)})], ${JSON.stringify(name)})); const i = document.querySelector(".update-layer input[type=file]"); i.files = dt.files; i.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+const updateCard = () => js(`document.querySelector(".update-layer")?.innerText ?? null`);
+
 let scripts = [];
 async function open(ua, b) {
   for (const s of scripts) await cdp("Page.removeScriptToEvaluateOnNewDocument", { identifier: s });
   scripts = [];
   for (const source of [demo, behaviour(b)]) scripts.push((await cdp("Page.addScriptToEvaluateOnNewDocument", { source })).result.identifier);
   await cdp("Emulation.setUserAgentOverride", { userAgent: UA[ua] });
-  await cdp("Page.navigate", { url: "about:blank" }); await cdp("Page.navigate", { url });
-  if (!(await until(`document.querySelector(".connect h2")?.textContent === "Connect to a device"`, 15000))) throw new Error("the connect card was not drawn");
+  await cdp("Page.navigate", { url: "about:blank" });
+  // leaving a page with an unsaved session asks first (accepted above); a load sent while that question is open is aborted, so try again
+  for (let i = 0; i < 5 && (await cdp("Page.navigate", { url })).result?.errorText; i++) await sleep(200);
+  if (!(await until(`document.querySelector(".connect h2")?.textContent === "Connect to a device"`, 15000))) throw new Error("the connect card was not drawn; the page shows: " + String(await js(`location.href + " " + document.readyState + " " + (document.body?.innerText.slice(0, 160) ?? "")`)).replace(/\n+/g, " | "));
 }
 const click = async text => { const ok = await js(`(() => { const b = [...document.querySelectorAll("button, label")].find(b => b.textContent.trim() === ${JSON.stringify(text)}); b?.click(); return !!b; })()`); if (!ok) throw new Error(`no "${text}" button`); };
 const card = () => js(`document.querySelector(".ble-failure")?.innerText ?? null`);
@@ -213,6 +269,125 @@ const scenarios = {
     await click("Choose another device");
     expect(await until(`window.__choosers === ${before + 1}`), "Choose another device did not open Chrome's list");
     await connected();
+  },
+  async "the terminal answers a shell's cursor and window-size questions"() {
+    await open("linux", {}); await click("Bluetooth"); await connected();
+    await js(`window.__heard = ""; window.__send("\\x1b[6n\\x1b[18t")`);
+    expect(await until(`/\\x1b\\[8;\\d+;\\d+t/.test(window.__heard) && /\\x1b\\[\\d+;\\d+R/.test(window.__heard)`), "answers: " + JSON.stringify(await js("window.__heard")));
+    const [rows, cols] = (await js(`window.__heard.match(/\\x1b\\[8;(\\d+);(\\d+)t/).slice(1).map(Number)`));
+    expect(rows === await js(`document.querySelectorAll(".xterm-rows > div").length`) && cols > 20, `size ${rows}x${cols} is not the terminal's`);
+  },
+  async "Disconnect on Linux: the command that ends the link, Copy, Close; none on Windows"() {
+    await open("linux", {}); await click("Bluetooth"); await connected();
+    await click("Disconnect");
+    expect(await until(`!!document.querySelector(".connect .linger code")`), "no disconnect command after Disconnect");
+    const cmd = await js(`document.querySelector(".linger code").textContent`);
+    expect(cmd.includes("'Demo device'") && cmd.startsWith("bluetoothctl devices Connected"), "command: " + cmd);
+    await js(`document.querySelector(".linger button[aria-label='Copy command']").click()`);
+    expect(await js(`navigator.clipboard.readText()`) === cmd, "clipboard: " + await js(`navigator.clipboard.readText()`));
+    expect(await until(`document.querySelector(".connect [role=status]").textContent === "Command copied"`), "Copied was not spoken");
+    await js(`document.querySelector(".linger button[aria-label='Close']").click()`);
+    expect(await until(`!document.querySelector(".linger")`), "Close did not hide it");
+    await click("Bluetooth"); await js(`document.querySelector("#ble-list .btn.device")?.click()`); await connected(); await click("Disconnect");
+    await sleep(300); expect(await until(`!!document.querySelector(".linger")`), "not shown after the next Disconnect");
+    await open("windows", {}); await click("Bluetooth"); await connected(); await click("Disconnect");
+    await sleep(500); expect(!(await js(`!!document.querySelector(".linger")`)), "shown on Windows");
+  },
+  async "a device in its update mode: no console, the update card opens, a legacy package is sent and started"() {
+    await open("linux", { updateMode: true }); await click("Bluetooth");
+    expect(await until(`document.querySelector(".update-layer h2")?.textContent === "Update firmware"`), "no update card; failure card: " + await card());
+    expect(!(await card()), "the failure card is shown");
+    expect(await until(`document.activeElement?.classList.contains("drop")`, 2000), "focus is on " + await focused());
+    await giveFile(legacyPackage(6000), "update.zip");
+    expect(await until(`document.querySelector(".update-layer")?.innerText.includes("Install")`), "not ready: " + await updateCard());
+    expect(/update\.zip/.test(await updateCard()) && /6 KB|5\.9 KB/.test(await updateCard()), "ready card: " + await updateCard());
+    await click("Install");
+    expect(await until(`document.querySelector(".update-layer")?.innerText.includes("Clearing the old firmware")`, 3000), "no erase step: " + await updateCard());
+    expect(!(await js(`[...document.querySelectorAll(".update-layer button")].some(b => b.textContent.trim() === "Close" || b.textContent.trim() === "Cancel")`)), "the busy card can be closed");
+    expect(await until(`document.querySelector(".update-layer h2")?.textContent === "Firmware sent"`, 20000), "not done: " + await updateCard());
+    const d = await js(`JSON.stringify(window.__dfu)`); const dfu = JSON.parse(d);
+    expect(dfu.got === 6000 && dfu.size === 6000 && dfu.prn === 8 && dfu.activated, "the device got: " + d);
+    expect(await until(`document.querySelector(".status-text")?.textContent === "Connection lost"`, 3000), "status after the restart: " + await status());
+    expect(!(await js(`!!document.querySelector(".notice")`)), "an expected restart is reported as a lost connection");
+    await click("Done");
+    expect(await until(`document.querySelector(".connect h2")?.textContent === "Connect to a device"`, 3000), "Done did not go back to the connect card");
+  },
+  async "a device in its update mode refuses a package of another kind, in words"() {
+    await open("linux", { updateMode: true }); await click("Bluetooth");
+    expect(await until(`!!document.querySelector(".update-layer")`), "no update card");
+    await giveFile([1, 2, 3, 4, 5, 6, 7, 8], "firmware.bin");
+    expect(await until(`document.querySelector(".update-layer h2")?.textContent === "Not a firmware file"`), "card: " + await updateCard());
+    expect(/application\.bin and application\.dat/.test(await updateCard()), "words: " + await updateCard());
+    await click("Close");
+    expect(await until(`document.querySelector(".connect h2")?.textContent === "Connect to a device"`, 3000), "Close did not go back to the connect card");
+  },
+  async "over USB: Update, a legacy package, the bootloader on the port takes it and starts it"() {
+    await open("linux", { serial: "bootloader" });
+    await click("USB cable");
+    await js(`[...document.querySelectorAll("button")].find(b => b.textContent.trim().startsWith("Choose port")).click()`);
+    await connected();
+    await click("Update");
+    expect(await until(`document.querySelector(".update-layer h2")?.textContent === "Update firmware"`), "no update card");
+    await giveFile(legacyPackage(5000), "update.zip");
+    expect(await until(`document.querySelector(".update-layer")?.innerText.includes("Install")`), "not ready: " + await updateCard());
+    await js("window.__sdfuDelay = 20");
+    await click("Install");
+    expect(await until(`document.querySelector(".update-layer")?.innerText.includes("Clearing the old firmware")`, 3000), "no erase step: " + await updateCard());
+    await js(`document.querySelector(".xterm-helper-textarea")?.focus()`); await cdp("Input.insertText", { text: "x" });
+    expect(await until(`document.querySelector(".update-layer h2")?.textContent === "Firmware sent"`, 30000), "not done: " + await updateCard());
+    const d = JSON.parse(await js(`JSON.stringify(window.__sdfu)`));
+    expect(d.size === 5000 && d.got === 5000 && d.stopped && d.frames === 2 + 10 + 1, "the bootloader got: " + JSON.stringify(d));
+    expect(await until(`document.querySelector(".status-text")?.textContent === "Connection lost"`, 3000), "status after the restart: " + await status());
+    expect(!(await js(`!!document.querySelector(".notice")`)), "an expected restart is reported as a lost connection");
+    await click("Done");
+    expect(await until(`document.querySelector(".connect h2")?.textContent === "Connect to a device"`, 3000), "Done did not go back to the connect card");
+  },
+  async "over USB: Stop, then the update again is refused until the device restarts; an unplug says so"() {
+    const start = async () => {
+      await click("Update");
+      await giveFile(legacyPackage(40000), "update.zip");
+      expect(await until(`document.querySelector(".update-layer")?.innerText.includes("Install")`), "not ready: " + await updateCard());
+      await click("Install");
+    };
+    const usb = async () => {
+      await open("linux", { serial: "bootloader" });
+      await click("USB cable");
+      await js(`[...document.querySelectorAll("button")].find(b => b.textContent.trim().startsWith("Choose port")).click()`);
+      await connected();
+      await js("window.__sdfuDelay = 20");
+    };
+    await usb(); await start();
+    expect(await until(`window.__sdfu.frames >= 6`, 10000), "the update did not start: " + await updateCard());
+    await js(`(window.__sdfuDelay = 300, 0)`);
+    await click("Stop");
+    expect(await until(`/You stopped it\\. Restart the device/.test(document.querySelector(".update-layer")?.innerText)`, 5000), "after Stop: " + await updateCard());
+    expect(!(await js(`[...document.querySelectorAll(".update-layer button")].some(b => b.textContent.trim() === "Try again")`)), "Try again is offered after Stop");
+    await click("Close"); await sleep(400);
+    await js(`(window.__sdfu.expected = 5, window.__sdfuDelay = 1)`);
+    const got = await js("window.__sdfu.got");
+    await start();
+    expect(await until(`/broken off on the device\\. Restart the device/.test(document.querySelector(".update-layer")?.innerText)`, 5000), "the second update: " + await updateCard());
+    expect(await js("window.__sdfu.got") === got, "the bootloader took more of a broken-off update");
+    await usb(); await start();
+    expect(await until(`window.__sdfu.frames >= 4`, 10000), "the update did not start: " + await updateCard());
+    await js(`navigator.serial.dispatchEvent(new Event("disconnect")), window.__sdfuUnplug()`);
+    expect(await until(`/USB connection dropped\\. Restart the device/.test(document.querySelector(".update-layer")?.innerText)`, 5000), "after the unplug: " + await updateCard());
+    expect(await until(`/connection was lost/.test(document.querySelector(".notice")?.innerText)`, 2000), "the banner says: " + await js(`document.querySelector(".notice")?.innerText`));
+  },
+  async "over USB to a console, not an update mode: one packet, then Not in update mode"() {
+    await open("linux", { serial: "console" });
+    await click("USB cable");
+    await js(`[...document.querySelectorAll("button")].find(b => b.textContent.trim().startsWith("Choose port")).click()`);
+    await connected();
+    await click("Update");
+    await giveFile(legacyPackage(5000), "update.zip");
+    expect(await until(`document.querySelector(".update-layer")?.innerText.includes("Install")`), "not ready: " + await updateCard());
+    await click("Install");
+    expect(await until(`document.querySelector(".update-layer h2")?.textContent === "Not in update mode"`, 8000), "card: " + await updateCard());
+    const typed = await js("window.__sdfu.typed");
+    expect(typed.length > 0 && typed.length < 40, "sent to the console: " + typed.length + " bytes");
+    await click("Close");
+    expect(await until(`document.activeElement?.classList.contains("xterm-helper-textarea")`, 2000), "focus is on " + await focused());
   },
   async "a lost link: the status says Connection lost"() {
     await open("linux", {}); await click("Bluetooth"); await connected();

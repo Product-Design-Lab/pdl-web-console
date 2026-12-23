@@ -10,6 +10,7 @@
 
 import { NOTIFY_STEP, PAIRING_SECONDS } from "./help.ts";
 import { SMP_SERVICE, SMP_CHARACTERISTIC, sameBytes, type SmpPort } from "./smp.ts";
+import { LEGACY_DFU_SERVICE, LEGACY_DFU_CONTROL, LEGACY_DFU_PACKET, type LegacyPort } from "./legacydfu.ts";
 
 const NUS_SERVICE = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";   // serial-over-Bluetooth console service
 const NUS_RX = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";        // we write here
@@ -32,6 +33,10 @@ export interface Link {
   canUpdate?: boolean;
   /** Bluetooth only: the firmware-update channel (subscribed when an update starts). */
   smpPort?(): Promise<SmpPort>;
+  /** Bluetooth only: the device is in its bootloader's update mode (legacy DFU service, no console). */
+  updateMode?: boolean;
+  /** Bluetooth only, in update mode: the bootloader's update channels (subscribed when an update starts). */
+  legacyPort?(): Promise<LegacyPort>;
   open(): Promise<void>;
   write(bytes: Uint8Array): Promise<void>;
   close(): Promise<void>;
@@ -49,6 +54,7 @@ class BleLink implements Link {
      delivering replies to the old one, so the handler listens on all of them */
   smpChars: BluetoothRemoteGATTCharacteristic[] = []; smpLast: { bytes: Uint8Array; at: number } | null = null;
   adAbort?: AbortController;
+  updateMode = false; dfuControl?: BluetoothRemoteGATTCharacteristic; dfuPacket?: BluetoothRemoteGATTCharacteristic; dfuHandler?: (e: Event) => void;
   constructor(device: BluetoothDevice) {
     this.device = device; this.name = device.name || "Bluetooth device";
     device.addEventListener("gattserverdisconnected", () => { if (!this.closing) this.onClose(); });
@@ -57,13 +63,13 @@ class BleLink implements Link {
    *  request lists every printable first character as a name prefix: a device with no name matches none and is left out. */
   static async pick(): Promise<BleLink> {
     const filters = Array.from({ length: 95 }, (_, k) => ({ namePrefix: String.fromCharCode(32 + k) }));
-    const device = await navigator.bluetooth!.requestDevice({ filters, optionalServices: [NUS_SERVICE, DEVICE_INFO_SERVICE, BATTERY_SERVICE, SMP_SERVICE] });
+    const device = await navigator.bluetooth!.requestDevice({ filters, optionalServices: [NUS_SERVICE, DEVICE_INFO_SERVICE, BATTERY_SERVICE, SMP_SERVICE, LEGACY_DFU_SERVICE] });
     return new BleLink(device);
   }
   get id(): string { return this.device.id; }
   /** Scan, but narrowed to one name: the browser's list then shows just that device (when it is nearby). */
   static async pickNamed(name: string): Promise<BleLink> {
-    const device = await navigator.bluetooth!.requestDevice({ filters: [{ name }], optionalServices: [NUS_SERVICE, DEVICE_INFO_SERVICE, BATTERY_SERVICE, SMP_SERVICE] });
+    const device = await navigator.bluetooth!.requestDevice({ filters: [{ name }], optionalServices: [NUS_SERVICE, DEVICE_INFO_SERVICE, BATTERY_SERVICE, SMP_SERVICE, LEGACY_DFU_SERVICE] });
     return new BleLink(device);
   }
   /** Devices this page was already given permission for: they connect without the browser's list. Empty when the browser cannot say. */
@@ -82,8 +88,20 @@ class BleLink implements Link {
     this.onLog("Opening a Bluetooth link to " + this.name + "…");
     const server = await this.device.gatt!.connect();
     this.onLog("Link is up. Looking for the console service…");
+    this.updateMode = false;
+    let nus: BluetoothRemoteGATTService;
+    try { nus = await server.getPrimaryService(NUS_SERVICE); }
+    catch (e) {   // no console: a device in its bootloader's update mode offers only the update service
+      const dfu = await server.getPrimaryService(LEGACY_DFU_SERVICE).catch(() => null);
+      if (!dfu) { try { this.device.gatt!.disconnect(); } catch (_) {} throw e; }
+      try { this.dfuControl = await dfu.getCharacteristic(LEGACY_DFU_CONTROL); this.dfuPacket = await dfu.getCharacteristic(LEGACY_DFU_PACKET); }
+      catch (e2) { try { this.device.gatt!.disconnect(); } catch (_) {} throw e2; }
+      this.updateMode = true; this.canUpdate = true;
+      this.onLog("No console: the device is in its firmware update mode.");
+      this.readInfo(server).catch(() => {});
+      return;
+    }
     try {
-      const nus = await server.getPrimaryService(NUS_SERVICE);
       this.onLog("Found the console service. Getting its send and receive channels…");
       this.rx = await nus.getCharacteristic(NUS_RX);
       this.tx = await nus.getCharacteristic(NUS_TX);
@@ -100,6 +118,21 @@ class BleLink implements Link {
     try { this.smpChar = await (await server.getPrimaryService(SMP_SERVICE)).getCharacteristic(SMP_CHARACTERISTIC); if (!this.smpChars.includes(this.smpChar)) this.smpChars.push(this.smpChar); this.canUpdate = true; } catch (_) { this.canUpdate = false; }   // optional: only a device that can update itself has it
     this.readInfo(server).catch(() => {});                       // optional services: never block the console
     this.watchSignal().catch(() => {});
+  }
+  /** In update mode: the bootloader's control point (notifications subscribed here) and packet channel. */
+  async legacyPort(): Promise<LegacyPort> {
+    const control = this.dfuControl, packet = this.dfuPacket;
+    if (!control || !packet) throw new Error("This device cannot be updated from here.");
+    const port: LegacyPort = {
+      onNotify: () => {},
+      control: bytes => control.writeValueWithResponse(bytes as BufferSource),
+      packet: bytes => packet.writeValueWithoutResponse(bytes as BufferSource),
+    };
+    if (this.dfuHandler) control.removeEventListener("characteristicvaluechanged", this.dfuHandler);
+    this.dfuHandler = e => { const v = (e.target as BluetoothRemoteGATTCharacteristic).value!; port.onNotify(new Uint8Array(v.buffer, v.byteOffset, v.byteLength).slice()); };
+    control.addEventListener("characteristicvaluechanged", this.dfuHandler);
+    await control.startNotifications();
+    return port;
   }
   /** The firmware-update channel: subscribed only when an update starts (a device that needs pairing asks then, not at connect). */
   async smpPort(): Promise<SmpPort> {
@@ -146,6 +179,7 @@ class BleLink implements Link {
     this.onInfo({ ...this.info });
   }
   write(bytes: Uint8Array): Promise<void> {                                                // one write at a time, in order
+    if (this.updateMode) return Promise.resolve();                                        // no console to type into
     const run = async (): Promise<void> => {
       for (let i = 0; i < bytes.length; i += BLE_CHUNK) {
         const part = bytes.slice(i, i + BLE_CHUNK);

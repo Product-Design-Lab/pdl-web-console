@@ -5,6 +5,7 @@
    * Back (or Escape) returns to the connect card. The card has its one live region; the connect card is not shown. */
   import { onMount, tick } from "svelte";
   import ConnectLog from "./ConnectLog.svelte";
+  import CopyCommand from "./CopyCommand.svelte";
   import { recoveryHeading, RECOVERY_ACTIONS } from "#lib/connect";
   import { PAIRING_COMMAND } from "#lib/help";
   let { failure, log, onretry, onchoose, onback, onpairscript }: {
@@ -12,21 +13,13 @@
     onretry: () => void; onchoose: () => void; onback: () => void; onpairscript: () => void;
   } = $props();
   // spoken: the live region starts empty and is filled a moment later, since many screen readers skip what a new region holds at first
-  let retryButton = $state<HTMLButtonElement>(), copied = $state(false), commandEl = $state<HTMLElement>(), spoken = $state(false);
-  let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+  let retryButton = $state<HTMLButtonElement>(), copied = $state(false), spoken = $state(false);
   onMount(() => {
     tick().then(() => retryButton?.focus());
     const t = setTimeout(() => (spoken = true), 150);
-    return () => { clearTimeout(copiedTimer); clearTimeout(t); };
+    return () => clearTimeout(t);
   });
 
-  async function copy() {
-    try { await navigator.clipboard.writeText(PAIRING_COMMAND); }
-    catch (_) {   // no clipboard access: select the command so Ctrl+C copies it
-      const r = document.createRange(); if (commandEl) r.selectNodeContents(commandEl); getSelection()?.removeAllRanges(); getSelection()?.addRange(r); return;
-    }
-    copied = true; clearTimeout(copiedTimer); copiedTimer = setTimeout(() => (copied = false), 2000);
-  }
   function key(e: KeyboardEvent) { if (e.key === "Escape") { e.stopPropagation(); onback(); } }
   const heading = $derived(recoveryHeading(failure.name));
 </script>
@@ -42,13 +35,7 @@
     {#if failure.pairScript}
       <div class="pair-script">
         <button class="btn btn--tinted" type="button" onclick={onpairscript}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M4 19h16"/></svg>Download pairing script</button>
-        <div class="command">
-          <code bind:this={commandEl}>{#each PAIRING_COMMAND.split(" ") as word, i}{#if i}{" "}{/if}<span class="word">{word}</span>{/each}</code>
-          <button class="btn btn--quiet icon" type="button" aria-label={copied ? "Copied" : "Copy command"} title={copied ? "Copied" : "Copy command"} onclick={copy}>
-            {#if copied}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
-            {:else}<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>{/if}
-          </button>
-        </div>
+        <CopyCommand command={PAIRING_COMMAND} bind:copied />
       </div>
     {/if}
     <div class="choices">

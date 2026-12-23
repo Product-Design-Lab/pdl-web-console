@@ -61,3 +61,37 @@ test("on Linux a link that will not open also offers the pairing script: an old 
   assert.equal(linkFailed({ name: "NotFoundError", message: "User cancelled the requestDevice() chooser." }), false);
   assert.match(LINUX_LINK_TEXT, /pairing script:$/);
 });
+
+/* The command shown after Disconnect on Linux, run in bash against a stand-in bluetoothctl that lists three connected
+ * devices and records what it is asked to disconnect: only the device of exactly that name goes. */
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, writeFileSync, readFileSync, chmodSync, rmSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { disconnectCommand } from "../src/lib/help.ts";
+function runDisconnect(name: string): string[] {
+  const dir = mkdtempSync(join(tmpdir(), "disc-")), log = join(dir, "log");
+  writeFileSync(join(dir, "bluetoothctl"), `#!/bin/sh
+if [ "$1 $2" = "devices Connected" ]; then
+  printf 'Device AA:AA:AA:AA:AA:01 Test device\\nDevice AA:AA:AA:AA:AA:02 Test device 2\\nDevice AA:AA:AA:AA:AA:03 It'"'"'s "odd" $x\\n'
+else echo "$@" >> "${log}"; fi
+`);
+  chmodSync(join(dir, "bluetoothctl"), 0o755);
+  try {
+    execFileSync("bash", ["-c", disconnectCommand(name)!], { env: { ...process.env, PATH: dir + ":" + process.env.PATH } });
+    return existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+test("the disconnect command ends the link of that name only, whatever the name holds", { skip: process.platform === "win32" }, () => {
+  assert.deepEqual(runDisconnect("Test device"), ["disconnect AA:AA:AA:AA:AA:01"]);
+  assert.deepEqual(runDisconnect("Test device 2"), ["disconnect AA:AA:AA:AA:AA:02"]);
+  assert.deepEqual(runDisconnect(`It's "odd" $x`), ["disconnect AA:AA:AA:AA:AA:03"]);
+  assert.deepEqual(runDisconnect("Test"), []);
+  assert.deepEqual(runDisconnect("Other device"), []);
+});
+test("no disconnect command for a device with no name or a name a command cannot hold", () => {
+  assert.equal(disconnectCommand(null), null);
+  assert.equal(disconnectCommand(""), null);
+  assert.equal(disconnectCommand("bad\nname"), null);
+  assert.match(disconnectCommand("Test device")!, /^bluetoothctl devices Connected \| /);
+});

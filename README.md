@@ -48,6 +48,8 @@ A device that offers the standard MCUmgr update service (SMP, used by Zephyr and
 
 The page cannot see the link's packet size, so it sends 192 bytes at a time and halves that when the device stops answering. The device checks the image's signature itself; the page only checks that the file is whole.
 
+**Over USB, to a bootloader that takes Nordic's legacy serial DFU** (such as the Adafruit nRF52 bootloader): put the device into its update mode (its own command or button), connect to the port it then offers with **USB cable**, press **Update** and choose the legacy DFU package (`.zip` with `application.bin` and `application.dat`, as nrfutil and adafruit-nrfutil make it). Over USB the page cannot see whether the port is an update mode, so the Update button is there on every USB connection; on a console the first packet goes unanswered and the card says the device is not in its update mode. Chrome does not let pages use the legacy DFU service over Bluetooth, and on current Linux it refuses to save onto a bootloader's USB drive, so serial is the way in Chrome.
+
 ## Light, dark and small screens
 
 ![The same session in the light, dark and aubergine themes](docs/images/themes.png)
@@ -74,6 +76,8 @@ On a narrow window the words in the title bar become icons, and touch keys (Esc,
    (`bash` runs it as downloaded: browsers never save a download as executable, so `./pair-linux.sh` would be refused.) The script is also served on its own as [`pair-linux.sh`](https://product-design-lab.github.io/pdl-web-console/pair-linux.sh) (source: `src/lib/pair-linux.sh`). It is the same for every device: it lists the named Bluetooth devices nearby as they are found (no waiting: pick with the arrow keys and Enter as soon as yours shows, or q to stop), pairs the one you choose and asks for the passkey in the terminal when the device wants it (or shows the number to type or compare). The console never asks for the passkey. If the computer is already paired with the device it offers to remove that pairing first, the usual reason a paired device stops answering. Give an address (`bash pair-linux.sh AA:BB:CC:DD:EE:FF`) to skip the list.
 
 By hand, the same is `bluetoothctl`, then `agent KeyboardDisplay`, `default-agent`, `scan on`, `pair <address>`, the passkey, `quit`; `bluetoothctl remove <address>` removes an old pairing.
+
+**Disconnect on Linux** leaves the Bluetooth link open: Chrome lets go of the device, but BlueZ keeps it connected, so the device does not notice the console has gone. After Disconnect the console shows the command that ends that link (it disconnects the device of that name only), with **Copy**.
 
 ## Pictures
 

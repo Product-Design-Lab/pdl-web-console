@@ -21,7 +21,9 @@
     uptime: "up 00:12:41",
   };
   let line = "";
+  window.__heard = ""; window.__send = s => send(s);   // what the page sent, and a way to send as the device (for the tests)
   function onInput(s) {
+    window.__heard += s;
     for (const ch of s) {
       if (ch === "\r" || ch === "\n") {
         const out = COMMANDS[line.trim()] ?? (line.trim() ? "Unknown command: " + line.trim() : null);
@@ -64,6 +66,30 @@
     [0x180f]: { [0x2a19]: new Ch([87]) },
     [SMP]: { [SMP_CH]: smp },
   };
+  /* a device in its bootloader's update mode (window.__updateMode): only the legacy DFU service, enough of it to take an application
+     and start it. It answers each step, sends a receipt every N packets, and drops the link after Activate. window.__dfu shows what it got. */
+  const DFU = "00001530-1212-efde-1523-785feabcd123", DFU_CP = "00001531-1212-efde-1523-785feabcd123", DFU_PKT = "00001532-1212-efde-1523-785feabcd123";
+  const dfu = window.__dfu = { state: "idle", size: 0, got: 0, prn: 0, packets: 0, activated: false };
+  const cp = new Ch([]), pkt = new Ch([]);
+  const note = (...b) => setTimeout(() => { cp.value = new DataView(Uint8Array.from(b).buffer); cp.dispatchEvent(new Event("characteristicvaluechanged")); }, window.__dfuDelay ?? 2);
+  cp.writeValueWithResponse = async raw => {
+    const b = new Uint8Array(raw.buffer ?? raw, raw.byteOffset ?? 0, raw.byteLength);
+    if (b[0] === 1) dfu.state = "sizes";
+    else if (b[0] === 2 && b[1] === 1) note(16, 2, 1);
+    else if (b[0] === 8) dfu.prn = b[1] | (b[2] << 8);
+    else if (b[0] === 3) { dfu.state = "receiving"; dfu.got = 0; dfu.packets = 0; }
+    else if (b[0] === 4) note(16, 4, 1);
+    else if (b[0] === 5 || b[0] === 6) { dfu.activated = b[0] === 5; setTimeout(() => window.__device.gatt.disconnect(), 300); }
+  };
+  pkt.writeValueWithoutResponse = async raw => {
+    const b = new Uint8Array(raw.buffer ?? raw, raw.byteOffset ?? 0, raw.byteLength);
+    if (dfu.state === "sizes") { dfu.size = b[8] | (b[9] << 8) | (b[10] << 16) | (b[11] << 24); dfu.state = "erasing"; setTimeout(() => note(16, 1, 1), window.__eraseDelay ?? 300); return; }
+    if (dfu.state !== "receiving") return;
+    dfu.got += b.length; dfu.packets++;
+    if (dfu.got >= dfu.size) { dfu.state = "received"; note(16, 3, 1); }
+    else if (dfu.prn && dfu.packets % dfu.prn === 0) note(17, dfu.got & 255, (dfu.got >> 8) & 255, (dfu.got >> 16) & 255, dfu.got >>> 24);
+  };
+  const updateServices = { [DFU]: { [DFU_CP]: cp, [DFU_PKT]: pkt }, [0x180a]: { [0x2a26]: text("0.9.0") } };
   const device = (name, id) => {
     const d = new EventTarget(); d.name = name; d.id = id;
     d.gatt = {
@@ -71,8 +97,9 @@
       async connect() {
         await new Promise(r => setTimeout(r, window.__connectDelay ?? 400));
         this.connected = true;
-        setTimeout(() => send("Demo shell. Type help.\r\n" + PROMPT), 300);
-        return { getPrimaryService: async u => { if (!services[u]) throw new Error("not found"); return { getCharacteristic: async c => services[u][c] }; } };
+        const table = window.__updateMode ? updateServices : services;
+        if (!window.__updateMode) setTimeout(() => send("Demo shell. Type help.\r\n" + PROMPT), 300);
+        return { getPrimaryService: async u => { if (!table[u]) throw new DOMException("No Services matching UUID " + u + " found in Device.", "NotFoundError"); return { getCharacteristic: async c => table[u][c] }; } };
       },
       disconnect() { if (this.connected) { this.connected = false; d.dispatchEvent(new Event("gattserverdisconnected")); } },
     };

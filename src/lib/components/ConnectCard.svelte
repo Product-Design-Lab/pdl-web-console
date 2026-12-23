@@ -4,13 +4,17 @@
   import type { SerialOptions } from "#lib/links";
   import ConnectProgress from "./ConnectProgress.svelte";
   import ConnectLog from "./ConnectLog.svelte";
+  import CopyCommand from "./CopyCommand.svelte";
+  import { LINGER_TEXT } from "#lib/help";
   import { bluetoothClick, phaseOf, waitHint, liveMessage } from "#lib/connect";
-  let { downloads, log, failed, name, nowMs, startedAt, lastLineAt, attempt, cancellable, busy, oncancel, canBle, canSerial, help, serial = $bindable(), onble, onrefresh, onserial, known, onknown, onforget, replayFile = $bindable(), onreplay, focusBluetooth = false }: {
+  let { downloads, log, failed, name, nowMs, startedAt, lastLineAt, attempt, cancellable, busy, oncancel, canBle, canSerial, help, serial = $bindable(), onble, onrefresh, onserial, known, onknown, onforget, replayFile = $bindable(), onreplay, focusBluetooth = false, linger = null, onlingerclose = () => {} }: {
     downloads: { label: string; href: string }[]; log: { at: number; text: string }[]; failed: boolean;
     name: string | null; nowMs: number; startedAt: number; lastLineAt: number;
     attempt: "ble" | "serial"; cancellable: boolean; busy: boolean; oncancel: () => void; canBle: boolean; canSerial: boolean; help: string[];
     serial: SerialOptions; onble: () => void; onrefresh: () => void; known: { name: string; direct: boolean; serial?: string; at: number }[];
     onknown: (i: number) => void; onforget: (i: number) => void; onserial: () => void; replayFile: File | null; onreplay: () => void; focusBluetooth?: boolean;
+    /** linger: after Disconnect on Linux, the command that ends the link Chrome leaves open (null: nothing to show) */
+    linger?: string | null; onlingerclose?: () => void;
   } = $props();
   let dialog: HTMLDialogElement, listOpen = $state(false), bleButton = $state<HTMLButtonElement>(), usbButton = $state<HTMLButtonElement>();
 
@@ -43,7 +47,8 @@
   const lastLine = $derived(log.length ? log[log.length - 1].text : "");
   const phase = $derived(phaseOf(lastLine));
   const hint = $derived(waitHint(Math.max(0, (nowMs - lastLineAt) / 1000), lastLine, attempt));
-  const live = $derived(liveMessage({ busy, phase, name, hint, failure: null }));   // a failed Bluetooth attempt has its own card
+  let copied = $state(false);
+  const live = $derived(copied ? "Command copied" : !busy && linger ? LINGER_TEXT + " " + linger : liveMessage({ busy, phase, name, hint, failure: null }));   // a failed Bluetooth attempt has its own card
 </script>
 
 <svelte:window onkeydown={closeList} />
@@ -73,6 +78,13 @@
         </div>
       {/if}
       <button class="btn btn--tinted" type="button" bind:this={usbButton} disabled={!canSerial} onclick={() => dialog.showModal()}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4M9.5 6.5L12 4l2.5 2.5M12 16l-5-3V10M12 14l5-3V8"/><circle cx="12" cy="20" r="1.5"/><circle cx="7" cy="9" r="1.5"/><path d="M16 6.5h2v2h-2z"/></svg>USB cable</button>
+      {#if linger}
+        <div class="linger">
+          <p>{LINGER_TEXT}</p>
+          <button class="btn btn--quiet icon" type="button" aria-label="Close" title="Close" onclick={onlingerclose}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+          <CopyCommand command={linger} bind:copied />
+        </div>
+      {/if}
     {/if}
     {#if !busy}
     <!-- not a connection: a recording plays back without a device, so it sits apart, below a line -->
