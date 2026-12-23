@@ -3,11 +3,13 @@
   import Terminal from "#lib/components/Terminal.svelte";
   import ConnectCard from "#lib/components/ConnectCard.svelte";
   import { createRecorder } from "#lib/recording";
-  import { availabilityNotes, describeError } from "#lib/help";
-  import { BleLink, SerialLink, SERIAL_DEFAULTS, type Link, type DeviceInfo } from "#lib/links";
+  import { availabilityNotes, bluetoothProblem, describeError } from "#lib/help";
+  import { NoConsoleError, servicesFromAddress, loadServices, saveService, serviceAdvice } from "#lib/service";
+  import { NUS_SERVICE, BleLink, SerialLink, SERIAL_DEFAULTS, type Link, type DeviceInfo } from "#lib/links";
   import { THEMES, KEYS } from "#lib/themes";
   import ReplayBar from "#lib/components/ReplayBar.svelte";
   import UpdateCard from "#lib/components/UpdateCard.svelte";
+  import BluetoothTrouble from "#lib/components/BluetoothTrouble.svelte";
   import BleFailure from "#lib/components/BleFailure.svelte";
   import { readUpdate, forDevice, type UpdateImage } from "#lib/updatepkg";
   import { readLegacyPackage, legacyInstall, legacyReset, StaleSessionError, LegacyRefusedError, type LegacyPackage } from "#lib/legacydfu";
@@ -59,7 +61,7 @@
   let nowMs = $state(performance.now());
   let attemptName = $state<string | null>(null);                            // the device being connected, once known
   let linger = $state<string | null>(null);   // after Disconnect on Linux: the command that ends the Bluetooth link Chrome leaves open
-  let failure = $state<{ name: string | null; text: string; pairScript?: boolean } | null>(null);   // a Bluetooth attempt that failed: shown with Try Again
+  let failure = $state<{ name: string | null; text: string; pairScript?: boolean; service?: string } | null>(null);   // a Bluetooth attempt that failed: shown with Try Again, or (service: what its field holds) asking for the UUID of the console service
   let retryLink = $state.raw<BleLink | null>(null);
   let startedAt = $state(0), lastLineAt = $state(0);
   let ticker: ReturnType<typeof setInterval> | undefined;
@@ -73,6 +75,12 @@
   setInterval(() => { clock = Date.now(); }, 2000);
   const signalNow = $derived(signal && (clock - signal.at) / 1000 <= SIGNAL_MAX_AGE_S ? signal.dbm : null);
   let statusOpen = $state(false), statusMenu = $state<HTMLDetailsElement>();
+
+  /* the Bluetooth services that may carry the console: the embedding website's (?service=UUID), the usual one, then the person's */
+  const hostServices = servicesFromAddress(location.search);
+  let entered: string | null = null;   // the UUID given on the failure card
+  function useServices() { BleLink.services = [...new Set([...hostServices.services, NUS_SERVICE, ...(entered ? [entered] : []), ...loadServices(localStorage)])]; }
+  useServices();
 
   let known = $state<KnownEntry[]>([]);   // devices connected to before: from the browser's memory and this page's own history
   let granted = new Map<string, BleLink>();
@@ -116,7 +124,10 @@
 
   /* ---- what this browser can do ---- */
   const downloads = browserLinks(navigator.userAgent);   // not empty only when the browser is not Chrome or Edge, or too old
-  help = availabilityNotes(navigator, { ua: navigator.userAgent, platform: navigator.platform, secure: window.isSecureContext });
+  const bleProblem = bluetoothProblem(navigator, { ua: navigator.userAgent, secure: window.isSecureContext });   // why this browser has no Bluetooth: said only after Bluetooth is clicked
+  let bleTrouble = $state(false);   // its card is open, in place of the connect card
+  help = [...availabilityNotes(navigator, { ua: navigator.userAgent, platform: navigator.platform, secure: window.isSecureContext }),
+    ...(hostServices.invalid ? ["The service UUID in this page's address is not valid."] : [])];
 
   /* ---- terminal ---- */
   function send(text: string) {
@@ -167,6 +178,7 @@
     if (id !== attemptId) { try { await l.close(); } catch (_) {} return false; }   // it connected after the person cancelled: drop it
     pending = null; cancellable = false;
     if (l instanceof BleLink) remember(localStorage, { id: l.id, name: l.name, serial: l.info.serial });
+    if (l instanceof BleLink && l.service && l.service === entered) { saveService(localStorage, entered); useServices(); }
     link = l;
     devName = l.name;
     if (resuming) rec.marker("reconnected");
@@ -210,7 +222,8 @@
       link = null; failed = true;
       const step = log[log.length - 1];
       logLine("Failed: " + (e instanceof Error ? e.message : String(e)));
-      if (kind === "ble" && failedWhilePairing(step?.text)) { fail(pairingText(navigator.userAgent), kind, l); if (failure && isDesktopLinux(navigator.userAgent)) failure.pairScript = true; }   // failing here, at once or after a wait, is almost always pairing
+      if (e instanceof NoConsoleError) { const a = serviceAdvice(e, entered); fail(a.text, kind, l); if (failure) failure.service = a.value; }
+      else if (kind === "ble" && failedWhilePairing(step?.text)) { fail(pairingText(navigator.userAgent), kind, l); if (failure && isDesktopLinux(navigator.userAgent)) failure.pairScript = true; }   // failing here, at once or after a wait, is almost always pairing
       else if (kind === "ble" && showConnect && isDesktopLinux(navigator.userAgent) && linkFailed(e)) { fail(LINUX_LINK_TEXT, kind, l); if (failure) failure.pairScript = true; }   // on Linux a stale pairing looks like this: offer the script here too
       else report(e, kind, l);
     }
@@ -225,9 +238,12 @@
     if (kind === "ble") { failure = { name: l?.name ?? null, text }; retryLink = l instanceof BleLink ? l : null; }
     else note(text);
   }
-  /* Back from the failure card to the connect buttons; focus goes to Bluetooth */
+  /* Back from the failure card, or from the card about Bluetooth being off, to the connect buttons; focus goes to Bluetooth */
   let focusBluetooth = $state(false);
-  function backFromFailure() { failure = null; failed = false; focusBluetooth = true; loadKnown(); tick().then(() => (focusBluetooth = false)); }
+  function backFromFailure() { failure = null; bleTrouble = false; failed = false; focusBluetooth = true; loadKnown(); tick().then(() => (focusBluetooth = false)); }
+  /* The console service's UUID from the failure card. Chrome gives a page only the services it names while the device is being
+     chosen, so its list opens again, narrowed to this device. Called straight from the click, as Chrome requires. */
+  function connectService(uuid: string) { entered = uuid; useServices(); const name = failure?.name; begin("ble", retryLink?.device.name && name ? { named: name } : {}); }
   function retry() { if (retryLink) begin("ble", { device: retryLink }); else begin("ble"); }
 
   async function forget(e: KnownEntry) { await granted.get(e.id)?.forget(); forgetEntry(localStorage, e.id); await loadKnown(); }
@@ -628,9 +644,11 @@
   <Terminal bind:this={term} theme={THEMES[scheme]} ondata={send} onresize={onResize} inactive={showConnect} dimmed={status === "lost"} />
   {#if showConnect}
     {#if failure && status !== "connecting"}
-      <BleFailure {failure} {log} onretry={retry} onchoose={() => begin("ble")} onback={backFromFailure} onpairscript={downloadPairScript} />
+      <BleFailure {failure} {log} onretry={retry} onchoose={() => begin("ble")} onback={backFromFailure} onpairscript={downloadPairScript} onservice={connectService} />
+    {:else if bleTrouble && bleProblem}
+      <BluetoothTrouble problem={bleProblem} onback={backFromFailure} />
     {:else}
-      <ConnectCard {downloads} {log} {failed} name={attemptName} {nowMs} {startedAt} {lastLineAt} attempt={attempt} cancellable={cancellable} busy={status === "connecting"} oncancel={cancel} {canBle} {canSerial} {help} bind:serial bind:replayFile onreplay={startReplay} {focusBluetooth} known={known.map(k => ({ name: k.name, direct: k.direct, serial: k.serial, at: k.at }))} onknown={i => begin("ble", granted.get(known[i].id) ? { device: granted.get(known[i].id) } : { named: known[i].name })} onforget={i => forget(known[i])} onble={() => begin("ble")} onrefresh={loadKnown} onserial={() => begin("serial")} {linger} onlingerclose={() => (linger = null)} />
+      <ConnectCard {downloads} {log} {failed} name={attemptName} {nowMs} {startedAt} {lastLineAt} attempt={attempt} cancellable={cancellable} busy={status === "connecting"} oncancel={cancel} canBle={canBle || !!bleProblem} {canSerial} {help} bind:serial bind:replayFile onreplay={startReplay} {focusBluetooth} known={known.map(k => ({ name: k.name, direct: k.direct, serial: k.serial, at: k.at }))} onknown={i => begin("ble", granted.get(known[i].id) ? { device: granted.get(known[i].id) } : { named: known[i].name })} onforget={i => forget(known[i])} onble={() => { if (bleProblem) bleTrouble = true; else begin("ble"); }} onrefresh={loadKnown} onserial={() => begin("serial")} {linger} onlingerclose={() => (linger = null)} />
     {/if}
   {/if}
   {#if fileOver}

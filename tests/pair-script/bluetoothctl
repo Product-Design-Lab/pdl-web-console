@@ -58,6 +58,28 @@ out "Agent registered"
     if [ -e "$D/removed" ] && [ ! -e "$D/refound" ]; then : >"$D/refound"; out "[DEL] Device $DEV Test device"; sleep 0.3; out "[NEW] Device $DEV Test device"; fi; done
 ) &
 
+# the device's services, as bluetoothctl 5.85 prints them: a console of its own (0010), firmware update (0020), a reading
+# that only notifies (0030) and two standard ones
+H=/org/bluez/hci0/dev_AA_BB_CC_DD_EE_01
+attr() { printf '%s (Handle 0x%s)\n\t%s\n\t%s\n\t%s\n' "$1" "${2: -4}" "$H/$2" "$3" "$4"; }
+attributes() {
+  attr "Primary Service" service0001 00001801-0000-1000-8000-00805f9b34fb "Generic Attribute Profile"
+  attr Characteristic service0001/char0002 00002a05-0000-1000-8000-00805f9b34fb "Service Changed"
+  attr "Primary Service" service0030 3f1c0010-7a52-4c1e-8d3b-5b0e6a9d2c41 "Vendor specific"
+  attr Characteristic service0030/char0031 3f1c0011-7a52-4c1e-8d3b-5b0e6a9d2c41 "Vendor specific"
+  attr Descriptor service0030/char0031/desc0032 00002902-0000-1000-8000-00805f9b34fb "Client Characteristic Configuration"
+  attr "Primary Service" service0020 8d53dc1d-1db7-4cd3-868b-8a527460aa84 "Vendor specific"
+  attr Characteristic service0020/char0021 da2e7828-fbce-4e01-ae9e-261174997c48 "Vendor specific"
+  attr "Primary Service" service0010 0000ffe0-0000-1000-8000-00805f9b34fb Unknown
+  attr Characteristic service0010/char0011 0000ffe1-0000-1000-8000-00805f9b34fb Unknown
+  attr Characteristic service0010/char0013 0000ffe2-0000-1000-8000-00805f9b34fb Unknown
+}
+info_of() {   # $1: the characteristic's path; its flags
+  printf 'Characteristic - Vendor specific\n\tUUID: Vendor specific\n\tService: %s\n' "${1%/char*}"
+  case $1 in */char0011|*/char0031|*/char0002) printf '\tNotifying: no\n\tFlags: notify\n' ;; */char0021) printf '\tFlags: write-without-response\n\tFlags: notify\n' ;; *) printf '\tFlags: write\n' ;; esac
+}
+connect_ok() { mark linked; out "[CHG] Device $DEV Connected: yes"; out "[CHG] Device $DEV ServicesResolved: yes"; out "Connection successful"; }
+
 while IFS= read -r cmd; do
   printf '[%s]\n' "$cmd" >>"$D/log"
   case $cmd in
@@ -76,13 +98,22 @@ while IFS= read -r cmd; do
       esac ;;
     "cancel-pairing "*) mark cancelled; out "Cancel pairing successful" ;;
     "disconnect "*) mark disconnected; out "Attempting to disconnect from ${cmd#disconnect }"; out "Successful disconnected" ;;
+    "connect $DEV") printf 'Attempting to connect to %s\n' "$DEV"
+      if [ "$S" = connect-fails ]; then out "Failed to connect: org.bluez.Error.Failed br-connection-canceled"
+      elif [ "$S" = connect-retry ] && ! has tried; then mark tried; out "Failed to connect: org.bluez.Error.Failed le-connection-abort-by-local"
+      elif [ "$S" = connect-passkey ]; then ask_passkey
+      else connect_ok; fi ;;
+    "gatt.list-attributes $DEV") [ "$S" = no-services ] || attributes ;;
+    "gatt.attribute-info "*) info_of "${cmd#* }" ;;
+    version) out "Version 5.85" ;;
     "trust "*) out "[CHG] Device ${cmd#trust } Trusted: yes"; out "Changing ${cmd#trust } trust succeeded" ;;
     yes) [ "$S" = confirm ] && pairing_ok ;;
     no) [ "$S" = confirm ] && out "Failed to pair: org.bluez.Error.AuthenticationRejected" ;;
     [0-9]*)
       rm -f "$D/asking"; sleep 0.2
       if [ "$cmd" = 123456 ]; then
-        if [ "$S" = paired-quietly ]; then mark paired; printf '\n%s' "$P"   # BlueZ paired it, but this bluetoothctl says nothing
+        if [ "$S" = connect-passkey ]; then mark paired; connect_ok
+        elif [ "$S" = paired-quietly ]; then mark paired; printf '\n%s' "$P"   # BlueZ paired it, but this bluetoothctl says nothing
         else pairing_ok; fi
       else out "Failed to pair: org.bluez.Error.AuthenticationFailed"; fi ;;
     *) out "$cmd" ;;

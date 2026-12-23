@@ -14,8 +14,10 @@
     "screenshots": "node scripts/screenshots/capture.mjs",
     "smoke": "node scripts/smoke.mjs",
     "e2e": "node scripts/e2e.mjs",
+    "clip": "node scripts/bluetooth-clip.mjs --build",
+    "clip:check": "node scripts/bluetooth-clip.mjs",
     "test:hardware": "npm run build && node scripts/hardware-test.mjs",
-    "deploy": "npm run check && npm test && npm run build && npm run verify && npm run smoke && npm run e2e && git add site && git status --short site"
+    "deploy": "npm run check && npm test && npm run build && npm run verify && npm run smoke && npm run e2e && npm run clip:check && git add site && git status --short site"
   },
   "type": "module",
   "devDependencies": {

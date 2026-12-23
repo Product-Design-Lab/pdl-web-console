@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert";
-import { NOTIFY_STEP, availabilityNotes, describeError, failedWhilePairing, pairingText, isDesktopLinux, PAIRING_COMMAND, linkFailed, LINUX_LINK_TEXT } from "../src/lib/help.ts";
+import { BLUETOOTH_SETTINGS, NOTIFY_STEP, availabilityNotes, bluetoothOff, bluetoothProblem, describeError, failedWhilePairing, pairingText, isDesktopLinux, PAIRING_COMMAND, linkFailed, LINUX_LINK_TEXT } from "../src/lib/help.ts";
 const chrome = (v: string | number) => "Mozilla/5.0 (X11; Linux x86_64) Chrome/" + v + " Safari/537.36";
 
 test("a good Chrome with both APIs has no notes", () => {
@@ -13,8 +13,30 @@ test("Firefox and Safari are told to use Chrome or Edge", () => {
 test("an old Chrome is told to update", () => {
   assert.match(availabilityNotes({ bluetooth: {}, serial: {} }, { ua: chrome(100), platform: "MacIntel", secure: true })[0], /out of date.*110/);
 });
-test("Chrome on Linux without Web Bluetooth gets the flag", () => {
-  assert.match(availabilityNotes({ serial: {} }, { ua: chrome(130), platform: "Linux x86_64", secure: true })[0], /enable-web-bluetooth/);
+test("Chrome on Linux without Web Bluetooth gets the setting and its clip, not the words", () => {
+  assert.ok(bluetoothOff({}, { ua: chrome(130), secure: true }));
+  assert.deepEqual(bluetoothProblem({}, { ua: chrome(130), secure: true }), { title: "Bluetooth is off in Chrome", text: "Open this address, choose Enabled, then Relaunch at the bottom:", setting: "chrome" });
+});
+test("Edge on Linux gets its own setting: it has none named for Bluetooth, and its button says Restart", () => {
+  const edge = chrome("130.0.0.0") + " Edg/130.0.0.0";
+  assert.deepEqual(bluetoothProblem({}, { ua: edge, secure: true }), { title: "Bluetooth is off in Edge", text: "Open this address, choose Enabled, then Restart at the bottom:", setting: "edge" });
+  assert.equal(BLUETOOTH_SETTINGS.edge.address, "edge://flags/#enable-experimental-web-platform-features");
+  assert.equal(bluetoothProblem({}, { ua: "Mozilla/5.0 (Windows NT 10.0) Chrome/130 Edg/130.0.0.0", secure: true })!.setting, null);   // on by default there
+});
+test("the setting is not offered where it would not help", () => {
+  assert.ok(!bluetoothOff({ bluetooth: {} }, { ua: chrome(130), secure: true }));   // already on
+  assert.ok(!bluetoothOff({}, { ua: chrome(130), secure: false }));                 // hidden because the page is not secure
+  assert.ok(!bluetoothOff({}, { ua: chrome(100), secure: true }));                  // too old: update first
+  for (const ua of ["Mozilla/5.0 (Windows NT 10.0) Chrome/130", "Mozilla/5.0 (Linux; Android 14) Chrome/130", "Mozilla/5.0 (X11; CrOS x86_64) Chrome/130", "Mozilla/5.0 (X11; Linux x86_64) Firefox/120.0"]) assert.ok(!bluetoothOff({}, { ua, secure: true }), ua);
+});
+test("no Bluetooth is said when it is clicked, not on the first screen, and only where nothing else says why", () => {
+  const windows = "Mozilla/5.0 (Windows NT 10.0) Chrome/130";
+  for (const ua of [windows, chrome(130)]) assert.deepEqual(availabilityNotes({ serial: {} }, { ua, secure: true }), []);
+  const p = bluetoothProblem({}, { ua: windows, secure: true })!; assert.match(p.title, /not available/); assert.equal(p.setting, null);
+  assert.equal(bluetoothProblem({ bluetooth: {} }, { ua: windows, secure: true }), null);
+  assert.equal(bluetoothProblem({}, { ua: windows, secure: false }), null);
+  assert.equal(bluetoothProblem({}, { ua: "Mozilla/5.0 (Windows NT 10.0) Chrome/100", secure: true }), null);
+  assert.equal(bluetoothProblem({}, { ua: "Mozilla/5.0 Firefox/120.0", secure: true }), null);
 });
 test("cancelling a picker is quiet", () => {
   assert.equal(describeError({ name: "NotFoundError", message: "User cancelled the requestDevice() chooser." }, "ble").quiet, true);

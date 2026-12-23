@@ -4,6 +4,8 @@
 #
 #   bash pair-linux.sh              list the devices nearby as they are found, choose one, pair
 #   bash pair-linux.sh AA:BB:...    pair the device with this address
+#   bash pair-linux.sh services     choose a device and list its services, to copy the UUID of its console service
+#                                   (with an address after it: that device). It pairs only if the device asks for it.
 # The script asks for the passkey itself, when the device asks for it; nobody types it anywhere else.
 set -u
 
@@ -72,6 +74,7 @@ if ! grep -q "Powered: yes" <<<"$show"; then
   say "Turning Bluetooth on…"; timeout 10 bluetoothctl power on >/dev/null 2>&1 || die "Bluetooth could not be turned on. Check that it is not blocked (rfkill list)."
 fi
 
+mode=pair; [ "${1:-}" = services ] && { mode=services; shift; }
 addr=${1:-}
 if [ -n "$addr" ]; then
   [[ "$addr" =~ ^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$ ]] || die "That is not a Bluetooth address (like AA:BB:CC:DD:EE:FF)."
@@ -93,11 +96,19 @@ bt_stop() {
   for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do kill -0 "$pid" 2>/dev/null || return 0; sleep 0.1; done
   kill "$pid" 2>/dev/null; return 0
 }
+# The services list connects to the device; it lets go again at the end, so that the browser can find the device
+opened=0
+leave() {
+  [ "$opened" = 1 ] || return 0
+  opened=0; send ""; fresh=""; send "disconnect $addr"
+  local t=$((SECONDS + 3)); while [ $SECONDS -lt $t ] && ! grep -qiE "disconnected|disconnection|Connected: no|Failed" <<<"$fresh"; do pump 0.1 || break; done
+}
 cleanup() {
   local st=$?
   [ $fancy = 1 ] && [ -n "$stage" ] && printf '\n' 
   [ -n "$tty_saved" ] && stty "$tty_saved" </dev/tty 2>/dev/null
   printf '\e[?25h'
+  leave
   bt_stop
   closing "$st"
 }
@@ -109,7 +120,7 @@ send "agent KeyboardDisplay"; send "default-agent"; send "scan on"
 # here: every address BlueZ knows now; addrs/names: the named ones, for the list
 seen="" fresh="" partial="" changed=0
 declare -A here=() asked=()  # asked: addresses whose name was looked up (BlueZ sends no [NEW] for a device it already knows)
-addrs=() names=()
+addrs=() names=() listing=0
 put() {  # address, name; a device with no name is shown under its address, so it is left out
   local i n=${2//[[:cntrl:]]/}   # a name is printed to the terminal: no control characters
   set -- "$1" "$n"
@@ -126,6 +137,7 @@ drop() {
   addrs=("${a[@]}"); names=("${n[@]}")
 }
 note() {  # one line: "[NEW] Device AA:.. Name", "[CHG] Device AA:.. Name: X", "[DEL] Device AA:.. Name"
+  [ $listing = 0 ] || return   # the list on screen is the services now
   local re='\[(NEW|CHG|DEL)\] Device (([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2})( (.*))?$'
   [[ $1 =~ $re ]] || return
   local kind=${BASH_REMATCH[1]} a=${BASH_REMATCH[2]^^} rest=${BASH_REMATCH[5]}
@@ -155,12 +167,12 @@ pump() {  # take what bluetoothctl printed within $1 seconds; fails once bluetoo
 }
 
 # The list: devices appear as they are found; arrows (or j/k) move, Enter picks, q stops
-sel=0 sel_a="" drawn=0   # sel_a: the highlighted device, so the highlight follows it when the list changes
+sel=0 sel_a="" drawn=0 title="Choose the device: ↑ ↓ and Enter, q to stop. Still looking…" footer=""   # sel_a: the highlighted device, so the highlight follows it when the list changes
 draw() {
-  local h w n=${#addrs[@]} top=0 i row out=""
+  local h w n=${#addrs[@]} top=0 i row room out=""
   if [ -n "$sel_a" ]; then for i in "${!addrs[@]}"; do [ "${addrs[i]}" = "$sel_a" ] && sel=$i; done; fi
   h=$(tput lines 2>/dev/null || echo 24); w=$(tput cols 2>/dev/null || echo 80)
-  h=$((h - 3)); [ $h -lt 3 ] && h=3
+  h=$((h - 4)); [ $h -lt 3 ] && h=3
   [ $sel -ge $n ] && sel=$((n > 0 ? n - 1 : 0))
   sel_a=${addrs[sel]:-}
   [ $sel -ge $h ] && top=$((sel - h + 1))
@@ -169,16 +181,25 @@ draw() {
   if [ $n = 0 ]; then
     out+="Looking for devices. Keep the device on and close to the computer. q to stop."$'\n'
   else
-    out+="Choose the device: ↑ ↓ and Enter, q to stop. Still looking…"$'\n'
+    out+="${title:0:w-1}"$'\n'
     for ((i = top; i < n && i < top + h; i++)); do
-      row="${names[i]}"; [ ${#row} -gt $((w - 25)) ] && row="${row:0:$((w - 26))}…"
+      row="${names[i]}"; room=$((w - ${#addrs[i]} - 8)); [ $room -lt 2 ] && room=2; [ ${#row} -gt $room ] && row="${row:0:room - 1}…"
       row=$(printf '%s  %s' "$row" "${addrs[i]}")
       if [ $i = $sel ]; then out+=$'\e[7m'"> $row "$'\e[0m\n'; else out+="  $row"$'\n'; fi
       drawn=$((drawn + 1))
     done
+    [ -z "$footer" ] || { out+="${footer:0:w-1}"$'\n'; drawn=$((drawn + 1)); }
   fi
   printf '%s' "$out"
 }
+# To the clipboard with the desktop's own tool, when there is one; fails when there is none
+copy() {
+  if [ -n "${WAYLAND_DISPLAY:-}" ] && command -v wl-copy >/dev/null; then printf '%s' "$1" | wl-copy >/dev/null 2>&1
+  elif [ -n "${DISPLAY:-}" ] && command -v xclip >/dev/null; then printf '%s' "$1" | xclip -selection clipboard >/dev/null 2>&1
+  elif [ -n "${DISPLAY:-}" ] && command -v xsel >/dev/null; then printf '%s' "$1" | xsel -ib >/dev/null 2>&1
+  else return 1; fi
+}
+chosen=""
 pick() {
   local k k2
   stty -echo -icanon </dev/tty
@@ -192,19 +213,25 @@ pick() {
              case $k2 in '[A') [ $sel -gt 0 ] && sel=$((sel - 1)) ;; '[B') sel=$((sel + 1)) ;; *) continue ;; esac; sel_a=""; draw ;;
       k) [ $sel -gt 0 ] && sel=$((sel - 1)); sel_a=""; draw ;;
       j) sel=$((sel + 1)); sel_a=""; draw ;;
-      q|Q) printf '\e[%sA\r\e[J' "$drawn"; say "Stopped. Nothing was paired."; exit 0 ;;
-      '') [ ${#addrs[@]} -gt 0 ] && { draw; break; } ;;   # draw: sel is the highlighted device's row now
+      q|Q) [ $listing = 1 ] && break   # the services stay on screen
+             printf '\e[%sA\r\e[J' "$drawn"
+             if [ $mode = pair ]; then say "Stopped. Nothing was paired."; else say "Stopped."; fi; exit 0 ;;
+      '') [ ${#addrs[@]} -gt 0 ] || continue
+          draw; [ $listing = 1 ] || break; chosen=${addrs[sel]}
+          if copy "$chosen"; then footer="Copied $chosen. Paste it into the web console."; else footer="Select the UUID with the mouse and copy it with Ctrl+Shift+C."; fi
+          draw ;;   # draw: sel is the highlighted device's row now
     esac
   done
-  printf '\e[%sA\r\e[J\e[?25h' "$drawn"
-  stty "$tty_saved" </dev/tty
+  [ $listing = 1 ] || printf '\e[%sA\r\e[J' "$drawn"
+  printf '\e[?25h'; stty "$tty_saved" </dev/tty
+  [ $listing = 0 ] || return 0
   addr=${addrs[sel]}; say "${names[sel]} ($addr)"
 }
 
 if [ -z "$addr" ]; then pick; fi
 
 # An old pairing that the device no longer has is the usual reason a paired device stops answering
-if timeout 10 bluetoothctl info "$addr" 2>/dev/null | grep -q "Paired: yes"; then
+if [ $mode = pair ] && timeout 10 bluetoothctl info "$addr" 2>/dev/null | grep -q "Paired: yes"; then
   again=$(ask "This computer is already paired with $addr. Remove that pairing and pair again? [y/N] ")
   [[ "$again" =~ ^[Yy] ]] || { say "Left as it is. If the console cannot connect, run this again and answer y."; exit 0; }
   stage "Removing the old pairing"
@@ -221,8 +248,93 @@ connected() { timeout 5 bluetoothctl info "$1" 2>/dev/null | grep -q '^[[:space:
 settle() {  # wait up to $1 seconds while the device is still connected
   local t=$((SECONDS + $1)); while [ $SECONDS -lt $t ] && connected "$addr"; do pump 0.2 || break; tick; done
 }
+# What the device or BlueZ asks while it pairs, answered by the person
+questions() {
+  if grep -q "Request \(passkey\|confirmation\)" <<<"$fresh"; then answered=0; fi
+  if [ $answered = 0 ] && grep -q "Enter passkey.*:" <<<"$fresh"; then
+    fresh="" answered=1; stage_end
+    while key=$(secret "Passkey for the device (digits): "); ! [[ $key =~ ^[0-9]{1,6}$ ]]; do say "Digits only, up to 6."; done
+    send "$key"
+    stage "Waiting for the device to accept the passkey"
+  elif [ $answered = 0 ] && p=$(grep -o "Confirm passkey [0-9]\{6\}" <<<"$fresh"); then
+    fresh="" answered=1; stage_end; a=$(ask "Does the device show ${p##* }? [y/n] ")
+    if [[ $a =~ ^[Yy] ]]; then send "yes"; else send "no"; fi   # bluetoothctl takes only yes or no; anything else cancels
+    stage "Waiting for the device to accept"
+  elif p=$(grep -o "Passkey: [0-9]\{6\}" <<<"$fresh"); then
+    fresh="" answered=1; hush; say "Type ${p##* } on the device."   # the person is busy with the device: no "no answer yet"
+  elif grep -qE "(Authorize service|Request authorization).*:" <<<"$fresh"; then
+    # only while this device is being paired, and never for another device named in the question
+    if [ $pairing = 1 ] && ! grep -E "(Authorize service|Request authorization)" <<<"$fresh" | grep -oE "([0-9A-F]{2}:){5}[0-9A-F]{2}" | grep -qv "^$addr$"; then send "yes"; else send "no"; fi
+    fresh=""
+  fi
+}
 wait=${PAIR_LINUX_WAIT:-60}   # seconds to wait for the device; the tests make it short
 pairing=0 result=1 deadline=$((SECONDS + wait)) answered=0 checked=0 restarted=0 hinted=0
+
+# The services of the device. One that can both send and receive may be the console: it is marked and comes first in the list.
+marker() {  # wait for the answers to everything sent so far: "version" is answered last
+  send "version"
+  local t=$((SECONDS + 8)); while [ $SECONDS -lt $t ] && ! grep -qE "Version [0-9]" <<<"$fresh"; do pump 0.1 || break; tick; done
+}
+services() {
+  local tries=0 line kind="" path="" of="" i u n first=() rest=()
+  pairing=1
+  if ! connected "$addr"; then
+    stage "Looking for $addr"
+    while [ -z "${here[$addr]:-}" ] && [ $SECONDS -lt $deadline ]; do pump 0.1 || break; tick; done
+    [ -n "${here[$addr]:-}" ] || { stage_end "$bad"; die "The device was not found. Switch it on, move it closer and run this again."; }
+    opened=1; stage "Connecting"; seen="" fresh=""; send "connect $addr"; deadline=$((SECONDS + wait))
+    until grep -qE "Connection successful|Device $addr ServicesResolved: yes" <<<"$seen"; do
+      [ $SECONDS -lt $deadline ] && pump 0.1 || { stage_end "$bad"; die "No answer from the device. Switch it on, move it closer and run this again."; }
+      tick; questions
+      if grep -q "Failed to connect" <<<"$seen"; then   # the first try often fails while the scan is still running
+        tries=$((tries + 1)); [ $tries -lt 3 ] || { stage_end "$bad"; die "Could not connect. Switch the device on, move it closer and run this again. If it needs pairing, pair it first: run this without \"services\"."; }
+        pump 0.5; seen="" fresh=""; send "connect $addr"
+      fi
+    done
+  fi
+  stage "Reading its services"; send "scan off"; pump 0.3; listing=1 fresh=""
+  send "gatt.list-attributes $addr"; marker
+  # each attribute is a heading, then its path, UUID and name, one a line
+  local -A uuid=() name=() wr=() nt=(); local order=() chars=()
+  while IFS= read -r line; do
+    case $line in
+      $'\t'/org/bluez/*) path=${line#$'\t'}; [ "$kind" = service ] && order+=("$path"); [ "$kind" = char ] && chars+=("$path") ;;
+      $'\t'*) [ "$kind" = service ] || continue; line=${line#$'\t'}
+        if [ -z "${uuid[$path]:-}" ]; then uuid[$path]=$line; else name[$path]=${line//[[:cntrl:]]/}; fi ;;
+      *"Primary Service"*) kind=service ;; *Characteristic\ \(*|Characteristic) kind=char ;; *Descriptor*|*"Secondary Service"*) kind="" ;;
+    esac
+  done <<<"$fresh"
+  fresh=""; for path in "${chars[@]}"; do send "gatt.attribute-info $path"; done; marker
+  while IFS= read -r line; do
+    case $line in
+      $'\tService: '*) of=${line#*: } ;;
+      $'\tFlags: notify'|$'\tFlags: indicate') nt[$of]=1 ;;
+      $'\tFlags: write'|$'\tFlags: write-without-response') wr[$of]=1 ;;
+    esac
+  done <<<"$fresh"
+  [ ${#order[@]} -gt 0 ] || { stage_end "$bad"; die "The device shows no services. Run this again."; }
+  stage_end
+  addrs=() names=() sel=0 sel_a=""
+  for path in "${order[@]}"; do
+    u=${uuid[$path]} n=${name[$path]:-}
+    case $u in
+      000018[0-9a-f][0-9a-f]-0000-1000-8000-00805f9b34fb) rest+=("$u $n") ;;   # a standard one: never a console
+      8d53dc1d-1db7-4cd3-868b-8a527460aa84|00001530-1212-efde-1523-785feabcd123) rest+=("$u Firmware update") ;;
+      *) if [ -n "${wr[$path]:-}" ] && [ -n "${nt[$path]:-}" ]; then first+=("$u $n (console?)"); else rest+=("$u $n"); fi ;;
+    esac
+  done
+  for line in "${first[@]}" "${rest[@]}"; do addrs+=("${line%% *}"); names+=("${line#* }"); done
+  if [ $fancy = 1 ]; then
+    title="Services: ↑ ↓, Enter copies the UUID, q when done"; pick
+    [ -z "$chosen" ] || say "Service UUID: $chosen"
+  else
+    for i in "${!addrs[@]}"; do say "${addrs[i]}  ${names[i]}"; done
+  fi
+  leave; bt_stop
+}
+if [ $mode = services ]; then services; exit 0; fi
+
 [ -n "${here[$addr]:-}" ] || stage "Waiting for $addr to show up"
 while [ $SECONDS -lt $deadline ]; do
   if [ $pairing = 0 ] && [ -n "${here[$addr]:-}" ]; then
@@ -245,23 +357,7 @@ while [ $SECONDS -lt $deadline ]; do
   if [ $hinted = 0 ] && [ $pairing = 1 ] && [ $answered = 0 ] && [ -n "$stage" ] && [ $((SECONDS - deadline + wait)) -gt $((wait / 4)) ]; then
     hinted=1; hush; say "No answer yet. Keep the device on and close, and leave the browser alone until this is done."
   fi
-  if grep -q "Request \(passkey\|confirmation\)" <<<"$fresh"; then answered=0; fi
-  if [ $answered = 0 ] && grep -q "Enter passkey.*:" <<<"$fresh"; then
-    fresh="" answered=1; stage_end
-    while key=$(secret "Passkey for the device (digits): "); ! [[ $key =~ ^[0-9]{1,6}$ ]]; do say "Digits only, up to 6."; done
-    send "$key"
-    stage "Waiting for the device to accept the passkey"
-  elif [ $answered = 0 ] && p=$(grep -o "Confirm passkey [0-9]\{6\}" <<<"$fresh"); then
-    fresh="" answered=1; stage_end; a=$(ask "Does the device show ${p##* }? [y/n] ")
-    if [[ $a =~ ^[Yy] ]]; then send "yes"; else send "no"; fi   # bluetoothctl takes only yes or no; anything else cancels
-    stage "Waiting for the device to accept"
-  elif p=$(grep -o "Passkey: [0-9]\{6\}" <<<"$fresh"); then
-    fresh="" answered=1; hush; say "Type ${p##* } on the device."   # the person is busy with the device: no "no answer yet"
-  elif grep -qE "(Authorize service|Request authorization).*:" <<<"$fresh"; then
-    # only while this device is being paired, and never for another device named in the question
-    if [ $pairing = 1 ] && ! grep -E "(Authorize service|Request authorization)" <<<"$fresh" | grep -oE "([0-9A-F]{2}:){5}[0-9A-F]{2}" | grep -qv "^$addr$"; then send "yes"; else send "no"; fi
-    fresh=""
-  fi
+  questions
   [ $pairing = 1 ] || continue
   # Pairing may also be started by someone else, such as the console trying again in the browser: then this agent still
   # answers the passkey, but "pair" here only says it is in progress. So BlueZ is also asked whether the device is paired.

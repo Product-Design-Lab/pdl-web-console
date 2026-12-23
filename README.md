@@ -64,7 +64,7 @@ On a narrow window the words in the title bar become icons, and touch keys (Esc,
 
 **Open a recording** takes a `.cast` file (one this console saved, or any asciicast v2 file) and plays it in the terminal like a video: play/pause, a draggable timeline, the time and a speed from 0.5× to 8×. Space plays and pauses, the arrows jump 5 seconds, and notes in the recording (such as "connection lost") show beside the controls. **Close replay** returns to the start screen.
 
-**Chrome on Linux** has Web Bluetooth off by default: open `chrome://flags/#enable-web-bluetooth`, set it to Enabled, relaunch. The page says so when it is needed.
+**Chrome on Linux** has Web Bluetooth off by default: open `chrome://flags/#enable-web-bluetooth`, set it to Enabled, relaunch. **Edge on Linux** has no setting named for Bluetooth; `edge://flags/#enable-experimental-web-platform-features` turns it on (and other unfinished web features with it). When one is needed, clicking **Bluetooth** shows that address with **Copy** and a short clip of the steps.
 
 **Pairing on Linux.** A device that asks for a passkey may get no passkey box on a Linux desktop (the box comes from the desktop's Bluetooth agent, and not every desktop has one), and the connection then times out. A browser cannot type the passkey, so pair the device once outside the browser; the console then connects without asking.
 
@@ -75,7 +75,18 @@ On a narrow window the words in the title bar become icons, and touch keys (Esc,
    ```
    (`bash` runs it as downloaded: browsers never save a download as executable, so `./pair-linux.sh` would be refused.) The script is also served on its own as [`pair-linux.sh`](https://product-design-lab.github.io/pdl-web-console/pair-linux.sh) (source: `src/lib/pair-linux.sh`). It is the same for every device: it lists the named Bluetooth devices nearby as they are found (no waiting: pick with the arrow keys and Enter as soon as yours shows, or q to stop), pairs the one you choose and asks for the passkey in the terminal when the device wants it (or shows the number to type or compare). The console never asks for the passkey. If the computer is already paired with the device it offers to remove that pairing first, the usual reason a paired device stops answering. Give an address (`bash pair-linux.sh AA:BB:CC:DD:EE:FF`) to skip the list.
 
-By hand, the same is `bluetoothctl`, then `agent KeyboardDisplay`, `default-agent`, `scan on`, `pair <address>`, the passkey, `quit`; `bluetoothctl remove <address>` removes an old pairing.
+**A console service of its own.** The console looks for the Nordic UART Service. When a device does not have it, the failure card asks for the **Service UUID** of the one it uses (`ffe0`, `0xffe0` or the full form) and connects through that; Chrome shows its device list once more, because a page may only use the services it named when the device was chosen. The service must have one characteristic that notifies and one that can be written (or one that does both); the console tells them apart itself. A UUID that worked is remembered. To find it:
+
+- **On Linux**, `bash ~/Downloads/pair-linux.sh services` lists the devices nearby, connects to the one you choose (asking for the passkey if the device wants it) and lists its services, the ones that may carry a console first. Enter copies a UUID (with `wl-copy`, `xclip` or `xsel`; without one of them, select it with the mouse).
+- **On Windows and macOS**, Chrome shows a device's services at `chrome://bluetooth-internals/#devices`.
+
+**For websites that embed the console:** give the UUID in the address, and nobody is asked. Repeat `service` when your devices differ; these are tried before the Nordic one.
+
+```html
+<iframe src="https://product-design-lab.github.io/pdl-web-console/?service=0000ffe0-0000-1000-8000-00805f9b34fb" allow="bluetooth; serial"></iframe>
+```
+
+By hand, the same pairing is `bluetoothctl`, then `agent KeyboardDisplay`, `default-agent`, `scan on`, `pair <address>`, the passkey, `quit`; `bluetoothctl remove <address>` removes an old pairing.
 
 **Disconnect on Linux** leaves the Bluetooth link open: Chrome lets go of the device, but BlueZ keeps it connected, so the device does not notice the console has gone. After Disconnect the console shows the command that ends that link (it disconnects the device of that name only), with **Copy**.
 
@@ -144,7 +155,7 @@ Not here on purpose: lessons, simulation, per-product profiles, ssh/pty shells, 
 
 | # | Step | Status |
 |---|---|---|
-| 1 | Plain iframe embed (`allow="bluetooth; serial"`) | Works today, untested in a real host |
+| 1 | Plain iframe embed (`allow="bluetooth; serial"`), the console service named with `?service=UUID` | Works; tried on a bare test page on another site, over Bluetooth |
 | 2 | Embed mode and options | Not started |
 | 3 | Message layer: ids, origin allowlist, handshake | Not started |
 | 4 | `run`, prompt detection, output events | Not started |

@@ -17,9 +17,9 @@ const DEV = "AA:BB:CC:DD:EE:01";
 type Step = { expect: string; timeout?: number } | { send: string } | { sleep: number } | { signal: "HUP" };
 type Run = { exit: number | "hung"; out: string; failed: string | null; log: string[] };
 
-function run(scenario: string, steps: Step[], how: { args?: string[]; shell?: string; command?: string[] } = {}): Promise<Run> {
+function run(scenario: string, steps: Step[], how: { args?: string[]; shell?: string; command?: string[]; env?: Record<string, string> } = {}): Promise<Run> {
   const state = mkdtempSync(join(tmpdir(), "pair-test-"));
-  const env = { ...process.env, PATH: fake + ":" + process.env.PATH, FAKE_SCENARIO: scenario, FAKE_STATE: state, PAIR_LINUX_WAIT: "4", LANG: "C.UTF-8", LC_ALL: "C.UTF-8" };
+  const env = { ...process.env, PATH: fake + ":" + process.env.PATH, FAKE_SCENARIO: scenario, FAKE_STATE: state, PAIR_LINUX_WAIT: "4", LANG: "C.UTF-8", LC_ALL: "C.UTF-8", WAYLAND_DISPLAY: "", DISPLAY: ":fake", ...how.env };
   const command = how.command ?? (how.shell ? ["bash", "-c", how.shell.replace("SCRIPT", script)] : ["bash", script, ...(how.args ?? [])]);
   return new Promise((ok, bad) => execFile("python3", [drive, JSON.stringify(steps), ...command], { env, maxBuffer: 1 << 24 }, (err, stdout) => {
     const log = existsSync(join(state, "log")) ? readFileSync(join(state, "log"), "utf8").trim().split("\n") : [];
@@ -150,6 +150,42 @@ test("the Linux pairing script", { skip: linux ? false : "the pairing script is 
     t.test("Enter at the end does not stop a program that ran the script (only the terminal's own shell is closed)", async () => {
       const r = await run("display", [{ expect: "Press Enter to close the terminal" }, { send: "\\r" }, { expect: "WRAPPER GOES ON" }], { shell: `sh -c 'bash SCRIPT ${DEV}; echo WRAPPER GOES ON'; true` });
       assert.equal(r.failed, null, r.out.slice(-400));
+    }),
+    t.test("services: connects without pairing, puts the likely console first, copies the UUID, and lets go of the device", async () => {
+      const r = await run("found", [{ expect: "Test device" }, { send: "\\x1b[B\\r" }, { expect: "Services: " }, { expect: "Generic Attribute Profile" }, { send: "\\r" }, { expect: "Copied 0000ffe0-0000-1000-8000-00805f9b34fb\\. Paste it into the web console" },
+        { send: "j" }, { send: "\\r" }, { expect: "Copied " }, { send: "q" }, { expect: "Service UUID: " }, ...close], { args: ["services"] });
+      assert.equal(r.failed, null, r.out.slice(-800)); assert.equal(r.exit, 0);
+      const list = r.out.slice(r.out.indexOf("Services: ")).split("\n").slice(1, 5).map(l => l.replace(/^[> ]+/, "").trim());
+      assert.equal(list[0], "Unknown (console?)  0000ffe0-0000-1000-8000-00805f9b34fb");
+      assert.deepEqual(list.slice(1).sort(), ["Firmware update  8d53dc1d-1db7-4cd3-868b-8a527460aa84", "Generic Attribute Profile  00001801-0000-1000-8000-00805f9b34fb", "Vendor specific  3f1c0010-7a52-4c1e-8d3b-5b0e6a9d2c41"], "every service is listed, and only one is called likely");
+      assert.ok(r.log.includes("(copied 0000ffe0-0000-1000-8000-00805f9b34fb)"));
+      assert.ok(!r.log.some(l => /^\[(pair|remove|trust) /.test(l)), "it pairs nothing: " + r.log.join(" "));
+      assert.ok(r.log.includes(`[disconnect ${DEV}]`)); closedCleanly(r);
+    }),
+    t.test("services: a device already linked is read as it is, and stays linked", async () => {
+      const r = await run("connected", [{ expect: "Test device" }, { send: "\\r" }, { expect: "Generic Attribute Profile" }, { send: "q" }, ...close], { args: ["services"] });
+      assert.equal(r.failed, null, r.out.slice(-800));
+      assert.ok(!r.log.some(l => /^\[(dis)?connect /.test(l)), r.log.join(" ")); closedCleanly(r);
+    }),
+    t.test("services: a device that asks for its passkey gets it, and a first connection that breaks off is tried again", async () => {
+      const [a, b] = await Promise.all([run("connect-passkey", [...passkey(), { expect: "Generic Attribute Profile" }, { send: "q" }, ...close], { args: ["services", DEV] }),
+        run("connect-retry", [{ expect: "Generic Attribute Profile" }, { send: "q" }, ...close], { args: ["services", DEV] })]);
+      for (const r of [a, b]) { assert.equal(r.failed, null, r.out.slice(-800)); assert.equal(r.exit, 0); closedCleanly(r); }
+      assert.doesNotMatch(a.out, /123456/);
+    }),
+    t.test("services: no clipboard tool, no connection, no services, Ctrl+C: each says what to do and leaves cleanly", async () => {
+      const [a, b, c, d] = await Promise.all([
+        run("found", [{ expect: "Generic Attribute Profile" }, { send: "\\r" }, { expect: "Select the UUID with the mouse and copy it with Ctrl\\+Shift\\+C" }, { send: "q" }, ...close], { args: ["services", DEV], env: { DISPLAY: "" } }),
+        run("connect-fails", [{ expect: "Could not connect\\. Switch the device on" }, ...close], { args: ["services", DEV] }),
+        run("no-services", [{ expect: "The device shows no services", timeout: 20 }, ...close], { args: ["services", DEV] }),
+        run("found", [{ expect: "Generic Attribute Profile" }, { send: "\\x03" }], { args: ["services", DEV] })]);
+      for (const r of [a, b, c, d]) { assert.equal(r.failed, null, r.out.slice(-800)); closedCleanly(r); }
+      assert.deepEqual([a.exit, b.exit, c.exit, d.exit], [0, 1, 1, 130]);
+      assert.ok(d.log.includes(`[disconnect ${DEV}]`), "Ctrl+C lets go of the device too");
+    }),
+    t.test("services: into a file, one plain line each", async () => {
+      const r = await run("found", [{ expect: "Generic Attribute Profile" }], { shell: `bash SCRIPT services ${DEV} | cat` });
+      assert.equal(r.failed, null, r.out); assert.match(r.out, /^0000ffe0-0000-1000-8000-00805f9b34fb {2}Unknown \(console\?\)$/m);
     }),
     t.test("Bluetooth switched off: turns it on and carries on", async () => {
       const r = await run("powered-off", [{ expect: "Turning Bluetooth on…" }, { expect: "Test device" }, { send: "q" }, ...close]);

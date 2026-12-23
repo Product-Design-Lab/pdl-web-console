@@ -64,6 +64,7 @@ await cdp("Emulation.setDeviceMetricsOverride", { width: 1000, height: 760, devi
 
 const UA = {
   linux: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+  edge: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0",
   windows: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
 };
 const demo = readFileSync(join(root, "scripts", "screenshots", "demo-device.js"), "utf8");
@@ -109,18 +110,27 @@ const behaviour = b => `(() => {
     Object.assign(serial, { getPorts: async () => [port], requestPort: async () => port });
     Object.defineProperty(navigator, "serial", { value: serial, configurable: true });
   }
+  if (B.noBluetooth) { Object.defineProperty(navigator, "bluetooth", { value: undefined, configurable: true }); return; }
   const choose = navigator.bluetooth.requestDevice;
   navigator.bluetooth.requestDevice = async o => { window.__choosers++;
     if (B.chooser === "cancel") throw new DOMException("User cancelled the requestDevice() chooser.", "NotFoundError");
     if (B.chooser === "no-adapter") throw new DOMException("Bluetooth adapter not available.", "NotFoundError");
-    window.__chosen = true; return choose(o); };
+    window.__named = o.optionalServices; window.__filters = o.filters; window.__chosen = true; return choose(o); };
   navigator.bluetooth.getDevices = async () => window.__chosen ? [window.__device] : [];   // a device chosen once stays allowed, as in Chrome
   g.connect = async () => {
     const n = ++window.__connects;
     if (n <= (B.linkFails ?? 0)) { await new Promise(r => setTimeout(r, 150)); throw new DOMException("Connection attempt failed.", "NetworkError"); }
     const s = await open();
     return { getPrimaryService: async u => {
-      if (B.noConsole && u.startsWith("6e400001")) throw new DOMException("No Services matching UUID " + u + " found in Device.", "NotFoundError");
+      /* B.service: a console in a service of its own (one characteristic each way, told apart only by what they can do) */
+      if (u === B.service) {
+        if (!window.__named?.includes(u)) throw new DOMException("Origin is not allowed to access the service.", "SecurityError");
+        const s0 = await s.getPrimaryService("6e400001-b5a3-f393-e0a9-e50e24dcca9e");
+        const as = (ch, properties) => new Proxy(ch, { get(t, k) { if (k === "properties") return properties; const v = t[k]; return typeof v === "function" ? v.bind(t) : v; } });
+        const rx = as(await s0.getCharacteristic("6e400002-b5a3-f393-e0a9-e50e24dcca9e"), { writeWithoutResponse: true, write: false, notify: false }), tx = as(await s0.getCharacteristic(TX), { notify: true });
+        return { getCharacteristics: async () => B.readOnly ? [tx] : [rx, tx] };
+      }
+      if (B.noConsole && String(u).startsWith("6e400001")) throw new DOMException("No Services matching UUID " + u + " found in Device.", "NotFoundError");
       const sv = await s.getPrimaryService(u);
       return { getCharacteristic: async c => {
         const ch = await sv.getCharacteristic(c);
@@ -153,14 +163,14 @@ const giveFile = (bytes, name) => js(`(() => { const dt = new DataTransfer(); dt
 const updateCard = () => js(`document.querySelector(".update-layer")?.innerText ?? null`);
 
 let scripts = [];
-async function open(ua, b) {
+async function open(ua, b, query = "") {
   for (const s of scripts) await cdp("Page.removeScriptToEvaluateOnNewDocument", { identifier: s });
   scripts = [];
   for (const source of [demo, behaviour(b)]) scripts.push((await cdp("Page.addScriptToEvaluateOnNewDocument", { source })).result.identifier);
   await cdp("Emulation.setUserAgentOverride", { userAgent: UA[ua] });
   await cdp("Page.navigate", { url: "about:blank" });
   // leaving a page with an unsaved session asks first (accepted above); a load sent while that question is open is aborted, so try again
-  for (let i = 0; i < 5 && (await cdp("Page.navigate", { url })).result?.errorText; i++) await sleep(200);
+  for (let i = 0; i < 5 && (await cdp("Page.navigate", { url: url + query })).result?.errorText; i++) await sleep(200);
   if (!(await until(`document.querySelector(".connect h2")?.textContent === "Connect to a device"`, 15000))) throw new Error("the connect card was not drawn; the page shows: " + String(await js(`location.href + " " + document.readyState + " " + (document.body?.innerText.slice(0, 160) ?? "")`)).replace(/\n+/g, " | "));
 }
 const click = async text => { const ok = await js(`(() => { const b = [...document.querySelectorAll("button, label")].find(b => b.textContent.trim() === ${JSON.stringify(text)}); b?.click(); return !!b; })()`); if (!ok) throw new Error(`no "${text}" button`); };
@@ -173,6 +183,48 @@ const failureCard = async () => expect(await until(`!!document.querySelector(".b
 const connected = async () => expect(await until(`document.querySelector(".status-text")?.textContent === "Connected" && !document.querySelector(".connect")`), "not connected; status is: " + await status());
 
 const scenarios = {
+  async "Bluetooth off in Chrome on Linux: the usual first screen; clicking Bluetooth opens a card with the address with Copy and the clip, which plays and pauses, and Back; Edge gets its own; words only on Windows"() {
+    await open("linux", { noBluetooth: true });
+    const first = async where => {
+      expect(await js(`["Bluetooth", "USB cable", "Open a recording"].every(t => [...document.querySelectorAll(".connect button, .connect label")].some(b => b.textContent.trim() === t && !b.disabled))`), "the first screen lacks a choice on " + where);
+      expect(!(await js(`!!document.querySelector(".connect .help, .connect video")`)), "help is shown before Bluetooth is clicked on " + where);
+    };
+    const trouble = title => until(`document.querySelectorAll(".connect").length === 1 && document.querySelector(".ble-trouble h2")?.textContent === ${JSON.stringify(title)}`);
+    const back = async how => { expect(await until(`!document.querySelector(".ble-trouble") && document.activeElement.textContent.trim() === "Bluetooth"`), how + " does not go back to Bluetooth; focus is on " + await focused()); await first("coming back"); };
+    await first("Linux"); await click("Bluetooth"); expect(await trouble("Bluetooth is off in Chrome"), "no card of its own after clicking Bluetooth");
+    expect(await js(`(a => a.tagName === "H2" && document.getElementById(a.getAttribute("aria-describedby")).textContent.startsWith("Open this address"))(document.activeElement)`), "the title, described by the words, is not focused");
+    await click("Back"); await back("Back");
+    await click("Bluetooth"); expect(await trouble("Bluetooth is off in Chrome"), "the card does not open again");
+    await js(`window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))`); await back("Escape");
+    await click("Bluetooth");
+    expect(await until(`(v => !v.paused && v.currentTime > 0.2 && v.videoWidth === 640 && v.src.startsWith("data:video/mp4"))(document.querySelector(".ble-trouble video"))`), "the clip does not play");
+    await cdp("Emulation.setDeviceMetricsOverride", { width: 320, height: 640, deviceScaleFactor: 1, mobile: false });
+    expect(await until(`innerWidth === 320 && (c => c.scrollWidth <= c.clientWidth)(document.querySelector(".connect")) && (c => c.scrollWidth <= c.clientWidth)(document.querySelector(".connect .card"))`, 2000), "the card is wider than a 320 px screen");
+    await cdp("Emulation.setDeviceMetricsOverride", { width: 1000, height: 760, deviceScaleFactor: 1, mobile: false });
+    await js(`document.querySelector("button[aria-label='Pause the clip']").click()`);
+    expect(await until(`document.querySelector(".ble-trouble video").paused && !!document.querySelector("button[aria-label='Play the clip']")`), "Pause did not pause it");
+    await js(`document.querySelector("button[aria-label='Play the clip']").click()`); expect(await until(`!document.querySelector(".ble-trouble video").paused`), "Play does not start it again");
+    await js(`document.querySelector("button[aria-label='Copy address']").click()`);
+    expect(await until(`document.querySelector(".connect .card > [role=status]").textContent === "Address copied"`), "the copy was not spoken");
+    expect(await js(`navigator.clipboard.readText()`) === "chrome://flags/#enable-web-bluetooth", "clipboard: " + await js(`navigator.clipboard.readText()`));
+    await cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+    try {
+      await open("linux", { noBluetooth: true }); await click("Bluetooth");
+      expect(await until(`document.querySelector(".ble-trouble video")?.currentTime === 7`), "with reduced motion the clip does not rest on its last step");
+      await sleep(400); expect(await js(`document.querySelector(".ble-trouble video").paused`), "the clip starts by itself with reduced motion");
+    } finally { await cdp("Emulation.setEmulatedMedia", { features: [] }); }
+    const chromeClip = await js(`document.querySelector(".ble-trouble video").src`);
+    await open("edge", { noBluetooth: true }); await first("Edge"); await click("Bluetooth"); expect(await trouble("Bluetooth is off in Edge"), "no card in Edge");
+    expect(await js(`document.querySelector(".ble-trouble .command code").textContent`) === "edge://flags/#enable-experimental-web-platform-features" && /then Restart at/.test(await js(`document.querySelector("#ble-trouble-text").textContent`)), "Edge does not get its own setting");
+    expect(await until(`(v => v.videoWidth === 640 && v.currentTime > 0.2)(document.querySelector(".ble-trouble video"))`) && await js(`document.querySelector(".ble-trouble video").src`) !== chromeClip, "Edge does not get its own clip");
+    await cdp("Emulation.setDeviceMetricsOverride", { width: 320, height: 640, deviceScaleFactor: 1, mobile: false });
+    expect(await until(`innerWidth === 320 && (c => c.scrollWidth <= c.clientWidth)(document.querySelector(".connect")) && (c => c.scrollWidth <= c.clientWidth)(document.querySelector(".connect .card"))`, 2000), "Edge's card is wider than a 320 px screen");
+    await cdp("Emulation.setDeviceMetricsOverride", { width: 1000, height: 760, deviceScaleFactor: 1, mobile: false });
+    await open("windows", { noBluetooth: true }); await first("Windows"); await click("Bluetooth");
+    expect(await trouble("Bluetooth is not available"), "no card on Windows");
+    expect(!(await js(`!!document.querySelector(".ble-trouble video, .ble-trouble .command")`)), "the Linux setting is shown on Windows");
+    await click("Back"); await back("Back on Windows");
+  },
   async "normal connection: a device that needs no pairing connects at once, and its console answers"() {
     await open("linux", {}); await click("Bluetooth"); await connected();
     expect(await until(`document.querySelector("#term")?.innerText.includes("Demo shell")`), "the device's greeting is not in the terminal");
@@ -253,10 +305,40 @@ const scenarios = {
     expect(/Bluetooth is switched off or missing/.test(await card()), "text: " + await card());
     expect(!(await hasScript()), "script for a missing adapter");
   },
-  async "a device with no console: says so, and offers no script"() {
-    await open("linux", { noConsole: true }); await click("Bluetooth"); await failureCard();
-    expect(/does not offer a console/.test(await card()), "text: " + await card());
-    expect(!(await hasScript()), "script for a device with no console");
+  async "no known console service: asks for its UUID, refuses a wrong one, connects with the right one and remembers it"() {
+    const S = "0000ffe0-0000-1000-8000-00805f9b34fb";
+    await open("linux", { noConsole: true, service: S }); await click("Bluetooth"); await failureCard();
+    expect(/does not offer the usual console service\. Enter the UUID/.test(await card()), "text: " + await card());
+    expect(await until(`document.activeElement?.id === "service-uuid"`, 2000), "focus is on " + await focused());
+    expect(!/Try again/.test(await card()), "Try again cannot help here");
+    await cdp("Emulation.setDeviceMetricsOverride", { width: 320, height: 640, deviceScaleFactor: 1, mobile: false });
+    expect(await until(`innerWidth === 320 && [".connect", ".connect .card"].every(q => (c => c.scrollWidth <= c.clientWidth)(document.querySelector(q)))`, 2000), "the card is wider than a 320 px screen");
+    await cdp("Emulation.setDeviceMetricsOverride", { width: 1000, height: 760, deviceScaleFactor: 1, mobile: false });
+    expect(await js(`document.querySelector(".ble-failure .command code").textContent`) === "bash ~/Downloads/pair-linux.sh services", "command");
+    const enter = async v => { await js(`(i => { i.value = ${JSON.stringify(v)}; i.dispatchEvent(new Event("input", { bubbles: true })); })(document.querySelector("#service-uuid"))`); await click("Connect"); };
+    await enter("hello");
+    expect(await until(`/not a UUID/.test(document.querySelector("#service-wrong")?.textContent) && document.querySelector("#service-uuid").getAttribute("aria-invalid") === "true"`, 2000), "a wrong UUID is not refused");
+    expect(await js("window.__choosers") === 1, "the chooser opened for a wrong UUID");
+    await enter("0x1234"); await until("window.__choosers === 2"); await failureCard();
+    expect(/no service with this UUID/.test(await card()) && await js(`document.querySelector("#service-uuid").value`) === "00001234-0000-1000-8000-00805f9b34fb", "text: " + await card());
+    await enter("FFE0"); await connected();
+    expect(await js("JSON.stringify(window.__filters)") === '[{"name":"Demo device"}]', "the chooser is not narrowed to the device");
+    await cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "h", text: "h" }); await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "h" });
+    expect(await until(`window.__heard.includes("h")`, 3000), "typing does not reach the device over the new service");
+    expect(await js(`localStorage.getItem("bleServices")`) === JSON.stringify([S]), "remembered: " + await js(`localStorage.getItem("bleServices")`));
+  },
+  async "a service that cannot carry a console says so; Windows gets Chrome's Bluetooth page, not the script"() {
+    await open("windows", { noConsole: true, service: "0000ffe0-0000-1000-8000-00805f9b34fb", readOnly: true }, "?service=ffe0"); await click("Bluetooth"); await failureCard();
+    expect(await js(`document.querySelector(".ble-failure .command code").textContent`) === "chrome://bluetooth-internals/#devices" && !/script/i.test(await card()), "card: " + await card());
+    await js(`(i => { i.value = "ffe0"; i.dispatchEvent(new Event("input", { bubbles: true })); })(document.querySelector("#service-uuid"))`); await click("Connect");
+    await until("window.__choosers === 2"); await failureCard();
+    expect(/cannot both send and receive/.test(await card()), "text: " + await card());
+  },
+  async "a website that embeds the console gives the UUID in the address: connects without asking; a bad one is named"() {
+    await open("linux", { noConsole: true, service: "0000ffe0-0000-1000-8000-00805f9b34fb" }, "?service=ffe0"); await click("Bluetooth"); await connected();
+    expect(await js(`window.__named[0]`) === "0000ffe0-0000-1000-8000-00805f9b34fb", "named: " + await js(`String(window.__named)`));
+    await open("linux", {}, "?service=nonsense");
+    expect(await until(`/service UUID in this page's address is not valid/.test(document.querySelector(".help")?.innerText)`), "a bad UUID in the address is not named");
   },
   async "Back and Choose another device from the failure card"() {
     await open("linux", { notifyFails: 2 }); await click("Bluetooth"); await failureCard();

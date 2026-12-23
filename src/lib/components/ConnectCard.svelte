@@ -61,22 +61,20 @@
     {#if busy}
       <ConnectProgress {log} {nowMs} {startedAt} {lastLineAt} {phase} {name} {hint} {cancellable} {oncancel} />
     {:else}
-      {#if canBle}
-        <div class="ble">
-          <button class="btn btn--prominent" type="button" bind:this={bleButton} aria-expanded={known.length ? listOpen : undefined} aria-controls="ble-list" onclick={startBluetooth}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10-5 5V2l5 5L7 17"/></svg>Bluetooth</button>
-          {#if listOpen && known.length}
-            <ul class="devices" id="ble-list">
-              {#each known as d, i}
-                <li>
-                  <button class="btn device" type="button" onclick={() => useKnown(i)}><span class="device-name">{d.name}</span>{#if rowDetail(d)}<span class="device-meta">{rowDetail(d)}</span>{/if}</button>
-                  <button class="btn btn--quiet" type="button" aria-label={"Forget " + d.name} title="Forget" onclick={() => onforget(i)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
-                </li>
-              {/each}
-              <li><button class="btn device add" type="button" onclick={addDevice}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add a device</button></li>
-            </ul>
-          {/if}
-        </div>
-      {/if}
+      <div class="ble">
+        <button class="btn btn--prominent" type="button" bind:this={bleButton} disabled={!canBle} aria-expanded={known.length ? listOpen : undefined} aria-controls="ble-list" onclick={startBluetooth}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10-5 5V2l5 5L7 17"/></svg>Bluetooth</button>
+        {#if listOpen && known.length}
+          <ul class="devices" id="ble-list">
+            {#each known as d, i}
+              <li>
+                <button class="btn device" type="button" onclick={() => useKnown(i)}><span class="device-name">{d.name}</span>{#if rowDetail(d)}<span class="device-meta">{rowDetail(d)}</span>{/if}</button>
+                <button class="btn btn--quiet" type="button" aria-label={"Forget " + d.name} title="Forget" onclick={() => onforget(i)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+              </li>
+            {/each}
+            <li><button class="btn device add" type="button" onclick={addDevice}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add a device</button></li>
+          </ul>
+        {/if}
+      </div>
       <button class="btn btn--tinted" type="button" bind:this={usbButton} disabled={!canSerial} onclick={() => dialog.showModal()}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4M9.5 6.5L12 4l2.5 2.5M12 16l-5-3V10M12 14l5-3V8"/><circle cx="12" cy="20" r="1.5"/><circle cx="7" cy="9" r="1.5"/><path d="M16 6.5h2v2h-2z"/></svg>USB cable</button>
       {#if linger}
         <div class="linger">

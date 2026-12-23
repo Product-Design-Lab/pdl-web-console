@@ -107,5 +107,5 @@
   };
   const main = device("Demo device", "demo-1"); window.__device = main;
   if (!navigator.serial) Object.defineProperty(navigator, "serial", { value: { getPorts: async () => [], requestPort: async () => { throw new DOMException("No port selected.", "NotFoundError"); } } });
-  Object.defineProperty(navigator, "bluetooth", { value: { requestDevice: async () => main, getDevices: async () => [] } });
+  Object.defineProperty(navigator, "bluetooth", { value: { requestDevice: async () => main, getDevices: async () => [] }, configurable: true });
 })();

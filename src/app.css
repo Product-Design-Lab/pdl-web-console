@@ -166,6 +166,12 @@ main { flex: 1; min-height: 0; min-width: 0; overflow: hidden; position: relativ
 .card p { margin: 0; color: var(--label-2); }
 .help { padding: 12px; border-radius: var(--radius-sm); background: var(--banner-bg); color: var(--banner-text); display: grid; gap: 8px; }
 .help p { color: inherit; }
+.ble-trouble { grid-template-columns: minmax(0, 1fr); }
+.ble-trouble h2:focus { outline: none; }   /* focus starts here to be read out; it is not a control */
+.ble-trouble .command .word { white-space: normal; overflow-wrap: anywhere; }   /* one long word: it may break on a narrow screen */
+.clip { position: relative; }   /* the clip of Chrome's setting, with Play and Pause in the corner no step uses */
+.clip video { display: block; width: 100%; height: auto; border-radius: var(--radius-sm); }
+.clip .btn { position: absolute; right: 4px; top: 4px; background: rgb(0 0 0 / .7); color: #fff; }
 .help.closable { grid-template-columns: 1fr auto; align-items: start; padding-right: 4px; }
 .help.closable .btn { color: inherit; padding: 0; margin: -10px -4px -10px 0; }   /* a full touch target that does not make the banner taller */
 
@@ -292,11 +298,19 @@ fieldset.choices { margin: 0; border: .5px solid var(--separator); min-width: 19
 .recovery { display: grid; gap: 8px; }
 /* a failed Bluetooth attempt: its own card; on Linux the pairing script, and the command that runs it with Copy */
 .ble-failure .choices { display: grid; gap: 8px; }
-.pair-script { display: grid; gap: 8px; }
+.pair-script { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.pair-script .command .word { white-space: normal; overflow-wrap: anywhere; }   /* a long address or file name breaks rather than widen the card */
+.service-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }   /* the UUID of a console service the page does not know */
+.service-form label { font-weight: 600; }
+.service-form input { width: 100%; min-height: var(--hit); padding: 0 12px; font: .8125rem/18px var(--font-console); font-variant-ligatures: none; color: var(--label); background: var(--bg); border: 1px solid var(--label-2); border-radius: var(--radius-md); }
+.service-form input:focus-visible { outline: 3px solid var(--accent-fill); outline-offset: 1px; }
+.service-form input[aria-invalid="true"] { border-color: var(--red-text); }
+.service-form .wrong { margin: 0; color: var(--red-text); font-size: .8125rem; line-height: 18px; overflow-wrap: anywhere; }
+.pair-script .where { margin: 0; }
 .linger { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px; }   /* after Disconnect on Linux: the link Chrome leaves open */
 .linger .command { grid-column: 1 / -1; }
 .command { display: flex; align-items: center; gap: 4px; min-height: 44px; padding: 6px 4px 6px 12px; border-radius: var(--radius-md); background: var(--fill-2); }
-.command code { flex: 1; min-width: 0; overflow-wrap: break-word; font: .8125rem/18px var(--font-console); color: var(--label); user-select: all; }
+.command code { flex: 1; min-width: 0; overflow-wrap: break-word; font: .8125rem/18px var(--font-console); color: var(--label); user-select: all; font-variant-ligatures: none; }
 .command code .word { white-space: nowrap; }   /* the line breaks only between words, never inside the file name */
 .command .btn { flex: none; }
 .recovery h3 { margin: 0; font: 600 1.0625rem/22px var(--font); }
@@ -306,7 +320,7 @@ fieldset.choices { margin: 0; border: .5px solid var(--separator); min-width: 19
 .failed-log summary:focus-visible { outline: 3px solid var(--accent-fill); outline-offset: 2px; }
 
 /* Bluetooth: the list of remembered devices opens inside the card, with an "add" row at the bottom */
-.ble { display: grid; gap: 6px; }
+.ble { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .devices { list-style: none; margin: 0; padding: 4px; display: grid; gap: 2px; border-radius: var(--radius-md); background: var(--fill-2); }
 .devices li { display: flex; align-items: center; gap: 4px; }
 .devices .device { flex: 1; min-width: 0; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; text-align: left; white-space: normal; overflow-wrap: anywhere; height: auto; padding-block: 8px; }

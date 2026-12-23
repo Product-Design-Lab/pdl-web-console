@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# A fake clipboard tool for tests/pair-script.test.ts: what was copied is the last line of the log.
+printf '(copied %s)\n' "$(cat)" >>"$FAKE_STATE/log"

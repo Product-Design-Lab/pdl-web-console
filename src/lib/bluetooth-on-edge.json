@@ -1,0 +1,8 @@
+{
+  "version": "159.0.4402.72",
+  "address": "edge://flags/#enable-experimental-web-platform-features",
+  "options": [
+    "Disabled",
+    "Enabled"
+  ]
+}

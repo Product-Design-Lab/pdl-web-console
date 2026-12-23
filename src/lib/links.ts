@@ -9,6 +9,7 @@
  */
 
 import { NOTIFY_STEP, PAIRING_SECONDS } from "./help.ts";
+import { consoleChannels, NoConsoleError } from "./service.ts";
 import { SMP_SERVICE, SMP_CHARACTERISTIC, sameBytes, type SmpPort } from "./smp.ts";
 import { LEGACY_DFU_SERVICE, LEGACY_DFU_CONTROL, LEGACY_DFU_PACKET, type LegacyPort } from "./legacydfu.ts";
 
@@ -54,6 +55,10 @@ class BleLink implements Link {
      delivering replies to the old one, so the handler listens on all of them */
   smpChars: BluetoothRemoteGATTCharacteristic[] = []; smpLast: { bytes: Uint8Array; at: number } | null = null;
   adAbort?: AbortController;
+  /** The services that may carry the console, in the order they are tried. The page adds those a website or the person names. */
+  static services: string[] = [NUS_SERVICE];
+  /** The one this device's console was found in. */
+  service: string | null = null;
   updateMode = false; dfuControl?: BluetoothRemoteGATTCharacteristic; dfuPacket?: BluetoothRemoteGATTCharacteristic; dfuHandler?: (e: Event) => void;
   constructor(device: BluetoothDevice) {
     this.device = device; this.name = device.name || "Bluetooth device";
@@ -63,13 +68,13 @@ class BleLink implements Link {
    *  request lists every printable first character as a name prefix: a device with no name matches none and is left out. */
   static async pick(): Promise<BleLink> {
     const filters = Array.from({ length: 95 }, (_, k) => ({ namePrefix: String.fromCharCode(32 + k) }));
-    const device = await navigator.bluetooth!.requestDevice({ filters, optionalServices: [NUS_SERVICE, DEVICE_INFO_SERVICE, BATTERY_SERVICE, SMP_SERVICE, LEGACY_DFU_SERVICE] });
+    const device = await navigator.bluetooth!.requestDevice({ filters, optionalServices: [...BleLink.services, DEVICE_INFO_SERVICE, BATTERY_SERVICE, SMP_SERVICE, LEGACY_DFU_SERVICE] });
     return new BleLink(device);
   }
   get id(): string { return this.device.id; }
   /** Scan, but narrowed to one name: the browser's list then shows just that device (when it is nearby). */
   static async pickNamed(name: string): Promise<BleLink> {
-    const device = await navigator.bluetooth!.requestDevice({ filters: [{ name }], optionalServices: [NUS_SERVICE, DEVICE_INFO_SERVICE, BATTERY_SERVICE, SMP_SERVICE, LEGACY_DFU_SERVICE] });
+    const device = await navigator.bluetooth!.requestDevice({ filters: [{ name }], optionalServices: [...BleLink.services, DEVICE_INFO_SERVICE, BATTERY_SERVICE, SMP_SERVICE, LEGACY_DFU_SERVICE] });
     return new BleLink(device);
   }
   /** Devices this page was already given permission for: they connect without the browser's list. Empty when the browser cannot say. */
@@ -89,11 +94,24 @@ class BleLink implements Link {
     const server = await this.device.gatt!.connect();
     this.onLog("Link is up. Looking for the console service…");
     this.updateMode = false;
-    let nus: BluetoothRemoteGATTService;
-    try { nus = await server.getPrimaryService(NUS_SERVICE); }
-    catch (e) {   // no console: a device in its bootloader's update mode offers only the update service
+    this.service = null;
+    const denied: string[] = [], unusable: string[] = [];
+    for (const uuid of BleLink.services) {
+      try {
+        const service = await server.getPrimaryService(uuid);
+        this.onLog("Found the console service. Getting its send and receive channels…");
+        const channels = uuid === NUS_SERVICE ? { rx: await service.getCharacteristic(NUS_RX), tx: await service.getCharacteristic(NUS_TX) } : consoleChannels(await service.getCharacteristics());
+        if (channels) { this.rx = channels.rx; this.tx = channels.tx; this.service = uuid; break; }
+        unusable.push(uuid);
+      } catch (e) {
+        const name = (e as DOMException)?.name;
+        if (name === "SecurityError") denied.push(uuid);   // not named when the device was chosen
+        else if (name !== "NotFoundError") { try { this.device.gatt!.disconnect(); } catch (_) {} throw e; }
+      }
+    }
+    if (!this.service) {   // no console: a device in its bootloader's update mode offers only the update service
       const dfu = await server.getPrimaryService(LEGACY_DFU_SERVICE).catch(() => null);
-      if (!dfu) { try { this.device.gatt!.disconnect(); } catch (_) {} throw e; }
+      if (!dfu) { try { this.device.gatt!.disconnect(); } catch (_) {} throw new NoConsoleError(denied, unusable); }
       try { this.dfuControl = await dfu.getCharacteristic(LEGACY_DFU_CONTROL); this.dfuPacket = await dfu.getCharacteristic(LEGACY_DFU_PACKET); }
       catch (e2) { try { this.device.gatt!.disconnect(); } catch (_) {} throw e2; }
       this.updateMode = true; this.canUpdate = true;
@@ -102,9 +120,6 @@ class BleLink implements Link {
       return;
     }
     try {
-      this.onLog("Found the console service. Getting its send and receive channels…");
-      this.rx = await nus.getCharacteristic(NUS_RX);
-      this.tx = await nus.getCharacteristic(NUS_TX);
       this.tx.addEventListener("characteristicvaluechanged", e => {
         const v = (e.target as BluetoothRemoteGATTCharacteristic).value!; this.onData(new Uint8Array(v.buffer, v.byteOffset, v.byteLength).slice());
       });
@@ -183,8 +198,8 @@ class BleLink implements Link {
     const run = async (): Promise<void> => {
       for (let i = 0; i < bytes.length; i += BLE_CHUNK) {
         const part = bytes.slice(i, i + BLE_CHUNK);
-        if (this.rx.writeValueWithoutResponse) await this.rx.writeValueWithoutResponse(part as BufferSource);
-        else await this.rx.writeValue(part as BufferSource);
+        if (this.rx.properties?.writeWithoutResponse === false) await this.rx.writeValueWithResponse(part as BufferSource);   // some services take only confirmed writes
+        else await this.rx.writeValueWithoutResponse(part as BufferSource);
       }
     };
     this.queue = this.queue.then(run, run);

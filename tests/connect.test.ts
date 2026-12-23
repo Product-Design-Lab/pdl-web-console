@@ -61,7 +61,7 @@ test("cancelling the browser's chooser is quiet; focus returns to the starting c
   const card = readFileSync(new URL("../src/lib/components/ConnectCard.svelte", import.meta.url), "utf8");
   assert.ok(card.includes('(attempt === "ble" ? bleButton ?? usbButton : usbButton)?.focus()'));
   const failed = readFileSync(new URL("../src/lib/components/BleFailure.svelte", import.meta.url), "utf8");
-  assert.ok(failed.includes("tick().then(() => retryButton?.focus())"));   // a failed Bluetooth attempt has its own card, and focus goes to Try again
+  assert.ok(failed.includes("tick().then(() => (field ?? retryButton)?.focus())"));   // a failed Bluetooth attempt has its own card, and focus goes to Try again, or to the UUID field when it asks for one
   assert.match(failed, /e\.key === "Escape"\) \{ e\.stopPropagation\(\); onback\(\); \}/);   // Escape goes back to the connect card
   assert.match(card, /e\.key === "Escape" && listOpen\) \{ listOpen = false; e\.stopPropagation\(\); bleButton\?\.focus\(\)/);
 });

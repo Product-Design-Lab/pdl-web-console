@@ -1,0 +1,9 @@
+{
+  "version": "159.0.8154.112",
+  "address": "chrome://flags/#enable-web-bluetooth",
+  "options": [
+    "Default",
+    "Enabled",
+    "Disabled"
+  ]
+}

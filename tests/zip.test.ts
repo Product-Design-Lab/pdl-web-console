@@ -30,6 +30,6 @@ test("a file that is not a zip is refused in plain words", async () => {
 
 test("a damaged entry is caught by its checksum", async () => {
   const z = zipWith("stored");
-  const i = z.indexOf(7); z[i] ^= 1;                                                       // flip a bit in the stored data
+  assert.equal(z[100], 7); z[100] ^= 1;   // a bit inside a.bin's stored data (the first 7 can be in the header's time of day)
   await assert.rejects(readZip(z), /damaged/);
 });
